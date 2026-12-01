@@ -15,6 +15,20 @@
 ---
 -->
 
+## 2026-12-02 01:10 — runner 池 4 條核心告警從 shadow 升級成 Telegram 通知（WAN-1204）
+
+**改動摘要：** ai-workflow pool-alerting 計畫 S7。shadow 觀察（2026-11-27 06:00Z～12-01 16:26Z）只有改名窗口內預期的 `PoolHostStatusMissing`，沒有誤報；amtool 測試訊息經 runner-pool route 送達 Telegram。拿掉 `PoolHostOffline`、`PoolHostStatusMissing`（High）與 `PoolStatusUnreadable`、`PoolStatusExporterDown`（Medium）的 `notification_mode: shadow`，其他 7 條仍是 shadow。門檻不變，量到的值寫進規則註解。
+
+**修改的檔案：**
+- `prometheus/rules/runner-pool.yml`：4 條拿掉 shadow label；檔頭與 `PoolGuardMemoryLow`、`PoolHostBriefOffline` 註解記下觀察值。
+- `prometheus/rules/tests/runner-pool.test.yml`：4 條升級告警的預期 label。
+- `tests/runner-pool/test-alert-routing.sh`：依規則實際 label 驗證 11 條規則的 receiver（telegram-high／telegram-medium／shadow-null）。
+- `runbooks/runner-pool-offline.md`、`runbooks/README.md`、`grafana/dashboards/Hosts/hosts-runner-pool.json`：現況改為 4 條送 Telegram、7 條 shadow；維護 silence 不再多留 35 分鐘（BriefOffline 仍是 shadow）。
+
+**原因/備註：**
+- 觀察值：heavy 滿載下記憶體最低 win 4790 MiB、ubuntu 4846 MiB，從未低於 2500 MiB，所以 ubuntu 不另設門檻；讀取年齡 A 的 p99 win 58 s／ubuntu 31 s、最大 74 s，期間沒有實際重開、G 未量到，`PoolHostBriefOffline` 維持 120 秒。GitHub 讀取錯誤只有 1 次 `http_5xx`，沒有引起告警。
+- 觀察時發現外部死人開關的 `deadman_url` 仍未放置（`SkyEyeWatchdog` webhook 每分鐘失敗），另案處理（D52）。
+
 ## 2026-11-27 10:00 — runner 池主機 id 從 pc／srv 改成 win／ubuntu（WAN-1051）
 
 **改動摘要：** 配合 ai-workflow 的 pool-host-rename 計畫 S5，把 pool-status exporter、compose、recording rules、dashboard、runbook 與測試裡的池主機 id `pc`／`srv` 改成 `win`／`ubuntu`。exporter 不再列舉主機名稱，只檢查格式並拒絕保留字 `auto`、`pool`、`github`。只 merge，部署是計畫 S11，另外申請核准。
