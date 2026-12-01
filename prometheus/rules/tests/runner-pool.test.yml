@@ -82,7 +82,6 @@ tests:
               severity: Medium
               product: runner-pool
               server_id: monitoring-prod
-              notification_mode: shadow
               job: pool-status
               instance: pool-status:9101
             exp_annotations:
@@ -116,7 +115,6 @@ tests:
               severity: Medium
               product: runner-pool
               server_id: monitoring-prod
-              notification_mode: shadow
               job: pool-status
               instance: pool-status:9101
             exp_annotations:
@@ -151,7 +149,6 @@ tests:
               severity: Medium
               product: runner-pool
               server_id: monitoring-prod
-              notification_mode: shadow
               job: pool-status
             exp_annotations:
               summary: "pool-status exporter is down or not being scraped by Prometheus (not a pool host outage)"
@@ -174,7 +171,6 @@ tests:
               severity: Medium
               product: runner-pool
               server_id: monitoring-prod
-              notification_mode: shadow
               job: pool-status
             exp_annotations:
               summary: "pool-status exporter is down or not being scraped by Prometheus (not a pool host outage)"
@@ -208,7 +204,6 @@ tests:
               severity: High
               product: runner-pool
               server_id: pool-ubuntu
-              notification_mode: shadow
               host: ubuntu
               job: pool-status
               instance: pool-status:9101
@@ -243,7 +238,6 @@ tests:
               severity: High
               product: runner-pool
               server_id: pool-ubuntu
-              notification_mode: shadow
               host: ubuntu
               job: pool-status
               instance: pool-status:9101
@@ -257,7 +251,6 @@ tests:
               severity: High
               product: runner-pool
               server_id: pool-ubuntu
-              notification_mode: shadow
               host: ubuntu
               job: pool-status
               instance: pool-status:9101
@@ -330,7 +323,6 @@ tests:
               severity: High
               product: runner-pool
               server_id: pool-ubuntu
-              notification_mode: shadow
               host: ubuntu
               job: pool-status
               instance: pool-status:9101
@@ -684,7 +676,6 @@ tests:
               severity: High
               product: runner-pool
               server_id: pool-ubuntu
-              notification_mode: shadow
               host: ubuntu
               job: pool-status
               instance: pool-status:9101
@@ -766,7 +757,6 @@ tests:
               severity: High
               product: runner-pool
               server_id: pool-win
-              notification_mode: shadow
               host: win
               job: pool-status
               instance: pool-status:9101

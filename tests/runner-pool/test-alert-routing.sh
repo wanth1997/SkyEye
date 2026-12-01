@@ -7,23 +7,33 @@ set -euo pipefail
 # --network none, so nothing can notify anyone.
 #
 # Verifies:
-# 1. All 11 alerts in prometheus/rules/runner-pool.yml carry
-#    notification_mode=shadow and product=runner-pool and route to shadow-null.
+# 1. All 11 alerts in prometheus/rules/runner-pool.yml carry product=runner-pool
+#    and server_id, with expected promotion state and amtool route targets:
+#    - Promoted High (PoolHostOffline, PoolHostStatusMissing): no notification_mode,
+#      route ONLY to telegram-high (not email-high, not shadow-null).
+#    - Promoted Medium (PoolStatusUnreadable, PoolStatusExporterDown): no
+#      notification_mode, route ONLY to telegram-medium (not shadow-null).
+#    - Remaining 7 alerts: notification_mode=shadow, route ONLY to shadow-null.
 # 2. Static route contract on the unmodified alertmanager.yml (repeat_interval:
 #    4h on pool High vs 30m on general High, group_wait: 0s, server_id in
 #    group_by, BriefOffline route without active_time_intervals).
 # 3. Live Alertmanager Run 1 (outside work-hours):
-#    - Two simultaneous PoolHostOffline alerts (pool-win, pool-ubuntu) arrive before
-#      the 10s root group_wait (proving group_wait: 0s) as two separate groups
-#      at telegram-high only (not email-high).
+#    - Promoted High pool alerts (two simultaneous PoolHostOffline hosts plus
+#      PoolHostStatusMissing) arrive before the 10s root group_wait (proving
+#      group_wait: 0s) as separate groups at telegram-high only (not email-high,
+#      not shadow-null).
+#    - Promoted Medium pool alerts (PoolStatusUnreadable, PoolStatusExporterDown)
+#      are held outside work-hours (not telegram-medium, not shadow-null).
 #    - Shadow pool High / Medium / BriefOffline arrive only at shadow-null.
 #    - Page pool High arrives at both email-high and telegram-high (0s wait).
 #    - Non-shadow PoolHostBriefOffline delivers to telegram-medium outside
 #      work-hours, while PoolHostHeld and other products' Medium are blocked.
 #    - Other products' High still routes to telegram-high (not email-high).
 # 4. Live Alertmanager Run 2 (inside work-hours):
-#    - PoolHostBriefOffline, PoolHostHeld and other products' Medium all deliver
+#    - Promoted Medium (PoolStatusUnreadable, PoolStatusExporterDown),
+#      PoolHostBriefOffline, PoolHostHeld and other products' Medium all deliver
 #      to telegram-medium, proving Run 1's blocking came from work-hours.
+#    - Shadow pool Medium still goes only to shadow-null inside work-hours.
 # 5. Live Alertmanager Run 3 (shortened test-only group_interval and general
 #    High repeat_interval; pool High repeat_interval stays 4h):
 #    - Resolving pool-win delivers resolved only for pool-win's group while
@@ -57,7 +67,7 @@ trap 'rm -rf "$WORK"' EXIT
 
 cp "$CONFIG" "$WORK/repo-alertmanager.yml"
 
-# Render test configs and extract the 11 shadow rules from runner-pool.yml.
+# Render test configs and extract the 11 rules (4 promoted, 7 shadow) from runner-pool.yml.
 python3 -I - "$CONFIG" "$RULES" "$WORK" <<'PY'
 import datetime
 import re
@@ -157,7 +167,19 @@ head_repeat = gen_high_re.sub(r"\g<1>2s", head_repeat, count=1)
 assert 'repeat_interval: 4h' in head_repeat, "pool High repeat_interval: 4h must remain untouched"
 open(f"{work}/am-repeat.yml", "w", encoding="utf-8").write(render_with_sinks(head_repeat))
 
-# 2. Extract all alert rules from prometheus/rules/runner-pool.yml and assert shadow + product.
+# 2. Extract all alert rules from prometheus/rules/runner-pool.yml and assert promotion state + product.
+PROMOTED_HIGH = {"PoolHostOffline", "PoolHostStatusMissing"}
+PROMOTED_MEDIUM = {"PoolStatusUnreadable", "PoolStatusExporterDown"}
+SHADOW_ALERTS = {
+    "PoolHostUnreadable",
+    "PoolHostHeld",
+    "PoolHostPausedLong",
+    "PoolGuardMemoryLow",
+    "PoolQueueStuck",
+    "PoolCacheTokenHits",
+    "PoolHostBriefOffline",
+}
+
 rules_text = open(rules_path, encoding="utf-8").read()
 alert_chunks = re.split(r"(?m)^      - alert: (\S+)\s*$", rules_text)[1:]
 alerts = []
@@ -170,19 +192,36 @@ for i in range(0, len(alert_chunks), 2):
     for line in labels_m.group(1).splitlines():
         k, v = line.strip().split(":", 1)
         labels[k.strip()] = v.strip().strip('"').replace("{{ $labels.host }}", "win")
-    assert labels.get("notification_mode") == "shadow", f"{alertname}: notification_mode must be shadow"
     assert labels.get("product") == "runner-pool", f"{alertname}: product must be runner-pool"
     assert labels.get("server_id"), f"{alertname}: missing server_id"
-    alerts.append((alertname, labels))
+    assert all(re.fullmatch(r"[A-Za-z0-9._-]+", v) for v in labels.values()), f"{alertname}: unsafe label value"
+    if alertname in PROMOTED_HIGH:
+        assert "notification_mode" not in labels, f"{alertname}: promoted High alert must not set notification_mode"
+        assert labels.get("severity") == "High", f"{alertname}: expected severity High"
+        expected_receiver = "telegram-high"
+    elif alertname in PROMOTED_MEDIUM:
+        assert "notification_mode" not in labels, f"{alertname}: promoted Medium alert must not set notification_mode"
+        assert labels.get("severity") == "Medium", f"{alertname}: expected severity Medium"
+        expected_receiver = "telegram-medium"
+    elif alertname in SHADOW_ALERTS:
+        assert labels.get("notification_mode") == "shadow", f"{alertname}: shadow alert must set notification_mode=shadow"
+        expected_receiver = "shadow-null"
+    else:
+        raise AssertionError(f"unexpected alert in runner-pool.yml: {alertname}")
+    alerts.append((alertname, expected_receiver, labels))
 
-assert len(alerts) == 11, f"expected 11 rules in runner-pool.yml, found {len(alerts)}"
-with open(f"{work}/shadow-alerts.txt", "w", encoding="utf-8") as fh:
-    for alertname, labels in alerts:
+found_names = {a[0] for a in alerts}
+expected_names = PROMOTED_HIGH | PROMOTED_MEDIUM | SHADOW_ALERTS
+assert len(alerts) == 11 and found_names == expected_names, (
+    f"expected 11 rules ({sorted(expected_names)}), found {sorted(found_names)}"
+)
+with open(f"{work}/rule-routes.txt", "w", encoding="utf-8") as fh:
+    for alertname, expected_receiver, labels in alerts:
         pairs = [f"alertname={alertname}"] + [f"{k}={v}" for k, v in sorted(labels.items())]
-        fh.write(" ".join(pairs) + "\n")
+        fh.write(f"{expected_receiver} " + " ".join(pairs) + "\n")
 
 print(f"ok      static route contract verified (outside work-hours window: {outside_window[0]}-{outside_window[1]} Asia/Taipei)")
-print(f"ok      all {len(alerts)} rules in prometheus/rules/runner-pool.yml carry notification_mode=shadow and product=runner-pool")
+print("ok      runner-pool.yml labels verified: 2 promoted High, 2 promoted Medium, 7 shadow (all product=runner-pool)")
 PY
 
 cat >"$WORK/sink.cgi" <<'SINK'
@@ -203,17 +242,19 @@ httpd -f -p 127.0.0.1:9099 -h /tmp/www &
 HTTPD_PID=$!
 trap 'kill "$HTTPD_PID" 2>/dev/null || true' EXIT
 
-# 0. Verify unmodified repo alertmanager.yml + shadow routing of all 11 rules.
+# 0. Verify unmodified repo alertmanager.yml + exact routing of all 11 rules.
 amtool check-config /tmp/w/repo-alertmanager.yml >/dev/null
 amtool check-config /tmp/w/am-outside.yml >/dev/null
 amtool check-config /tmp/w/am-inside.yml >/dev/null
 amtool check-config /tmp/w/am-repeat.yml >/dev/null
 
-while IFS= read -r labels; do
+while IFS= read -r line; do
+  expected_rcvr="${line%% *}"
+  labels="${line#* }"
   amtool config routes test --config.file=/tmp/w/repo-alertmanager.yml \
-    --verify.receivers=shadow-null $labels >/dev/null
-done </tmp/w/shadow-alerts.txt
-echo "SHADOW-ROUTES-OK"
+    --verify.receivers="$expected_rcvr" $labels >/dev/null
+done </tmp/w/rule-routes.txt
+echo "RULE-ROUTES-OK"
 
 start_am() { # start_am CONFIG STORAGE
   rm -rf "$2"
@@ -247,6 +288,9 @@ add_alert() {
 start_am /tmp/w/am-outside.yml /tmp/am-1
 add_alert alertname=PoolHostOffline severity=High product=runner-pool server_id=pool-win host=win
 add_alert alertname=PoolHostOffline severity=High product=runner-pool server_id=pool-ubuntu host=ubuntu
+add_alert alertname=PoolHostStatusMissing severity=High product=runner-pool server_id=pool-win host=win
+add_alert alertname=PoolStatusUnreadable severity=Medium product=runner-pool server_id=monitoring-prod
+add_alert alertname=PoolStatusExporterDown severity=Medium product=runner-pool server_id=monitoring-prod
 add_alert alertname=PoolHostOffline severity=High product=runner-pool server_id=pool-shadow host=shadow notification_mode=shadow
 add_alert alertname=PoolHostOffline severity=High product=runner-pool server_id=pool-page host=page notification_mode=page
 add_alert alertname=PoolHostBriefOffline severity=Medium product=runner-pool server_id=pool-win host=win
@@ -267,8 +311,11 @@ stop_am
 
 # ── Run 2: inside work-hours (control test proving work-hours did the blocking)
 start_am /tmp/w/am-inside.yml /tmp/am-2
+add_alert alertname=PoolStatusUnreadable severity=Medium product=runner-pool server_id=monitoring-prod
+add_alert alertname=PoolStatusExporterDown severity=Medium product=runner-pool server_id=monitoring-prod
 add_alert alertname=PoolHostBriefOffline severity=Medium product=runner-pool server_id=pool-win host=win
 add_alert alertname=PoolHostHeld severity=Medium product=runner-pool server_id=pool-win host=win
+add_alert alertname=PoolHostHeld severity=Medium product=runner-pool server_id=pool-shadow host=shadow notification_mode=shadow
 add_alert alertname=HostHighCPU severity=Medium product=ppclub server_id=prod01
 sleep 14
 echo "=== RUN2-FULL ==="
@@ -290,7 +337,7 @@ cat /tmp/sink.log
 stop_am
 RUN
 
-tar -C "$WORK" -cf - repo-alertmanager.yml am-outside.yml am-inside.yml am-repeat.yml shadow-alerts.txt sink.cgi run.sh | \
+tar -C "$WORK" -cf - repo-alertmanager.yml am-outside.yml am-inside.yml am-repeat.yml rule-routes.txt sink.cgi run.sh | \
   docker run -i --rm --pull never --network none --entrypoint /bin/sh "$IMAGE" \
     -c 'mkdir -p /tmp/w && tar -xf - -C /tmp/w && sh /tmp/w/run.sh' >"$WORK/results.log"
 
@@ -333,8 +380,8 @@ def expect(description, condition):
     if not condition:
         failures += 1
 
-expect("all 11 runner-pool rules route to shadow-null via amtool",
-       "SHADOW-ROUTES-OK" in sections.get("preamble", []))
+expect("all 11 runner-pool rules match expected receivers via amtool (2 telegram-high, 2 telegram-medium, 7 shadow-null)",
+       "RULE-ROUTES-OK" in sections.get("preamble", []))
 
 r1_early = parse_deliveries(sections.get("RUN1-EARLY", []))
 r1_full = parse_deliveries(sections.get("RUN1-FULL", []))
@@ -357,11 +404,16 @@ expect("two simultaneous PoolHostOffline hosts arrive within 4s (group_wait: 0s)
        and {p["groupLabels"]["server_id"] for p in pool_early_groups} == {"pool-win", "pool-ubuntu"}
        and all(len(p["alerts"]) == 1 for p in pool_early_groups))
 
-expect("non-page PoolHostOffline reaches telegram-high and NOT email-high",
-       ("telegram-high", "runner-pool", "pool-win", "PoolHostOffline", "firing") in r1_full_set
-       and ("telegram-high", "runner-pool", "pool-ubuntu", "PoolHostOffline", "firing") in r1_full_set
+expect("promoted High pool alerts (PoolHostOffline, PoolHostStatusMissing) reach telegram-high (0s wait) and NOT email-high or shadow-null",
+       ("telegram-high", "runner-pool", "pool-win", "PoolHostOffline", "firing") in r1_early_set
+       and ("telegram-high", "runner-pool", "pool-ubuntu", "PoolHostOffline", "firing") in r1_early_set
+       and ("telegram-high", "runner-pool", "pool-win", "PoolHostStatusMissing", "firing") in r1_early_set
        and ("email-high", "runner-pool", "pool-win", "PoolHostOffline", "firing") not in r1_full_set
-       and ("email-high", "runner-pool", "pool-ubuntu", "PoolHostOffline", "firing") not in r1_full_set)
+       and ("email-high", "runner-pool", "pool-ubuntu", "PoolHostOffline", "firing") not in r1_full_set
+       and ("email-high", "runner-pool", "pool-win", "PoolHostStatusMissing", "firing") not in r1_full_set
+       and ("shadow-null", "runner-pool", "pool-win", "PoolHostOffline", "firing") not in r1_full_set
+       and ("shadow-null", "runner-pool", "pool-ubuntu", "PoolHostOffline", "firing") not in r1_full_set
+       and ("shadow-null", "runner-pool", "pool-win", "PoolHostStatusMissing", "firing") not in r1_full_set)
 
 expect("page PoolHostOffline reaches both email-high and telegram-high with 0s group_wait",
        ("email-high", "runner-pool", "pool-page", "PoolHostOffline", "firing") in r1_early_set
@@ -379,8 +431,13 @@ expect("shadow pool alerts (High, Medium, BriefOffline) go ONLY to shadow-null",
 expect("PoolHostBriefOffline delivers to telegram-medium outside work-hours",
        ("telegram-medium", "runner-pool", "pool-win", "PoolHostBriefOffline", "firing") in r1_full_set)
 
-expect("PoolHostHeld and other products' Medium are blocked outside work-hours",
-       ("telegram-medium", "runner-pool", "pool-win", "PoolHostHeld", "firing") not in r1_full_set
+r1_exporter_med_delivered = [
+    t for t in r1_full_set
+    if t[3] in ("PoolStatusUnreadable", "PoolStatusExporterDown")
+]
+expect("promoted Medium exporter alerts, PoolHostHeld and other products' Medium are blocked outside work-hours",
+       not r1_exporter_med_delivered
+       and ("telegram-medium", "runner-pool", "pool-win", "PoolHostHeld", "firing") not in r1_full_set
        and ("telegram-medium", "ppclub", "prod01", "HostHighCPU", "firing") not in r1_full_set)
 
 expect("other product High (ppclub BackendDown) still delivers to telegram-high with 0s wait and not email-high",
@@ -388,10 +445,26 @@ expect("other product High (ppclub BackendDown) still delivers to telegram-high 
        and ("email-high", "ppclub", "prod01", "BackendDown", "firing") not in r1_full_set)
 
 # Run 2: inside work-hours control
+r2_shadow_non_null = [
+    t for t in r2_full_set
+    if t[2] == "pool-shadow" and t[0] != "shadow-null"
+]
+expect("inside work-hours, promoted Medium (PoolStatusUnreadable, PoolStatusExporterDown) deliver ONLY to telegram-medium",
+       ("telegram-medium", "runner-pool", "monitoring-prod", "PoolStatusUnreadable", "firing") in r2_full_set
+       and ("telegram-medium", "runner-pool", "monitoring-prod", "PoolStatusExporterDown", "firing") in r2_full_set
+       and not any(
+           t[3] in ("PoolStatusUnreadable", "PoolStatusExporterDown") and t[0] != "telegram-medium"
+           for t in r2_full_set
+       ))
+
 expect("inside work-hours, PoolHostBriefOffline, PoolHostHeld and ppclub Medium all deliver to telegram-medium",
        ("telegram-medium", "runner-pool", "pool-win", "PoolHostBriefOffline", "firing") in r2_full_set
        and ("telegram-medium", "runner-pool", "pool-win", "PoolHostHeld", "firing") in r2_full_set
        and ("telegram-medium", "ppclub", "prod01", "HostHighCPU", "firing") in r2_full_set)
+
+expect("inside work-hours, shadow pool Medium (PoolHostHeld) still goes ONLY to shadow-null",
+       not r2_shadow_non_null
+       and ("shadow-null", "runner-pool", "pool-shadow", "PoolHostHeld", "firing") in r2_full_set)
 
 # Run 3: separate resolved + repeat_interval 4h vs 30m
 win_deliveries = [
@@ -423,4 +496,4 @@ expect("pool High stays on 4h repeat (1 delivery) while other product High repea
 sys.exit(1 if failures else 0)
 PY
 
-printf 'PASS: runner-pool Alertmanager routing (shadow, grouping, resolved, repeat_interval, work-hours)\n'
+printf 'PASS: runner-pool Alertmanager routing (promoted, shadow, grouping, resolved, repeat_interval, work-hours)\n'

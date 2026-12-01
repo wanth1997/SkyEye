@@ -1,6 +1,6 @@
 # Runner Pool 告警處理（`Pool*`）
 
-`prometheus/rules/runner-pool.yml` 目前全部為 shadow（`notification_mode: shadow`），只出現在 Prometheus、Grafana「主機 — Runner 池」與 `ALERTS` series，不會送 Telegram。升級流程見 [`trading-alert-promotion.md`](./trading-alert-promotion.md)。
+`prometheus/rules/runner-pool.yml` 中已有 4 條升級送 Telegram：`PoolHostOffline`、`PoolHostStatusMissing`（High，24 小時有聲送 `telegram-high`，每 4 小時重複）與 `PoolStatusUnreadable`、`PoolStatusExporterDown`（Medium，台北時間 09:00–21:00 靜音送 `telegram-medium`）；email 路由仍休眠。其餘 7 條（`PoolHostUnreadable`、`PoolHostHeld`、`PoolHostPausedLong`、`PoolGuardMemoryLow`、`PoolQueueStuck`、`PoolCacheTokenHits`、`PoolHostBriefOffline`）仍為 shadow（`notification_mode: shadow`），只出現在 Prometheus、Grafana「主機 — Runner 池」與 `ALERTS` series，不會送 Telegram。升級流程見 [`trading-alert-promotion.md`](./trading-alert-promotion.md)。
 
 > 本 repo 為公開倉庫，本文不記任何主機位址、SSH 別名、帳號或憑證。主機端操作請查 private 的 ai-workflow repo：`pool/docs/runbook-win.md`（Windows PC，`win`）與 `pool/docs/runbook-ubuntu.md`（Ubuntu PC，`ubuntu`）。
 
