@@ -1,7 +1,7 @@
 {
   "uid": "hosts-runner-pool",
   "title": "主機 — Runner 池",
-  "description": "Runner 池監控（固定對應 product=\"runner-pool\"）：透過中央 pool-status exporter 讀取 canary repo 的 POOL_STATUS_<HOST> 變數，並對照 Windows PC 的 wans-windows 存活狀態。告警規則目前全部為 shadow。排查與 silence 指令見 runbooks/runner-pool-offline.md。",
+  "description": "Runner 池監控（固定對應 product=\"runner-pool\"）：透過中央 pool-status exporter 讀取 canary repo 的 POOL_STATUS_<HOST> 變數，並對照 Windows PC 的 wans-windows 存活狀態。告警規則中 PoolHostOffline、PoolHostStatusMissing（High）與 PoolStatusUnreadable、PoolStatusExporterDown（Medium）已升級送 Telegram，其餘 7 條仍為 shadow。排查與 silence 指令見 runbooks/runner-pool-offline.md。",
   "tags": [
     "layer:host",
     "product:runner-pool",
