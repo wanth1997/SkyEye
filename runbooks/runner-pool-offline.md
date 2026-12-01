@@ -1,6 +1,6 @@
 # Runner Pool 告警處理（`Pool*`）
 
-`prometheus/rules/runner-pool.yml` 目前全部為 shadow（`notification_mode: shadow`），只出現在 Prometheus、Grafana「主機 — Runner 池」與 `ALERTS` series，不會送 Telegram。升級流程見 [`trading-alert-promotion.md`](./trading-alert-promotion.md)。
+`prometheus/rules/runner-pool.yml` 中已有 4 條升級送 Telegram：`PoolHostOffline`、`PoolHostStatusMissing`（High，24 小時有聲送 `telegram-high`，每 4 小時重複）與 `PoolStatusUnreadable`、`PoolStatusExporterDown`（Medium，台北時間 09:00–21:00 靜音送 `telegram-medium`）；email 路由仍休眠。其餘 7 條（`PoolHostUnreadable`、`PoolHostHeld`、`PoolHostPausedLong`、`PoolGuardMemoryLow`、`PoolQueueStuck`、`PoolCacheTokenHits`、`PoolHostBriefOffline`）仍為 shadow（`notification_mode: shadow`），只出現在 Prometheus、Grafana「主機 — Runner 池」與 `ALERTS` series，不會送 Telegram。升級流程見 [`trading-alert-promotion.md`](./trading-alert-promotion.md)。
 
 > 本 repo 為公開倉庫，本文不記任何主機位址、SSH 別名、帳號或憑證。主機端操作請查 private 的 ai-workflow repo：`pool/docs/runbook-win.md`（Windows PC，`win`）與 `pool/docs/runbook-ubuntu.md`（Ubuntu PC，`ubuntu`）。
 
@@ -18,7 +18,7 @@
 | `PoolCacheTokenHits` | Medium | 0m | 每日 cache 掃描發現疑似 token 字串，需立刻處理 |
 | `PoolStatusUnreadable` | Medium | 5m | **非主機故障**：`pool-status` exporter 讀不到 GitHub variables |
 | `PoolStatusExporterDown` | Medium | 10m | **非主機故障**：`pool-status` exporter 停了或未被 scrape |
-| `PoolHostBriefOffline` | Medium | 0m | 主機中斷 > 2 分鐘後自行恢復（可能自動重開過），24h 靜音送出；約 30 分鐘後自動 resolved 屬正常現象。代價：`PoolHostOffline` firing 後約 32 分鐘內的第二次短暫中斷不會另外通知 |
+| `PoolHostBriefOffline` | Medium | 0m | 主機中斷 > 2 分鐘後自行恢復（可能自動重開過），目前仍為 shadow（日後升級後才 24h 靜音送出）；約 30 分鐘後自動 resolved 屬正常現象。代價：`PoolHostOffline` firing 後約 32 分鐘內的第二次短暫中斷不會另外通知 |
 
 ## 判斷順序
 
@@ -89,14 +89,14 @@ curl -fsS --get http://127.0.0.1:9090/api/v1/query \
 
 ## 計畫性維護：以 `server_id` 下 Alertmanager Silence
 
-執行 `draining`、安裝升級或重開主機前，在 `monitoring-prod` 以 `server_id`（`pool-win` 或 `pool-ubuntu`）靜音單台主機，避免觸發 `PoolHostOffline`、`PoolHostPausedLong` 或 `PoolHostBriefOffline`。
+執行 `draining`、安裝升級或重開主機前，在 `monitoring-prod` 以 `server_id`（`pool-win` 或 `pool-ubuntu`）靜音單台主機，避免觸發 `PoolHostOffline`／`PoolHostStatusMissing`（以及其他規則日後升級後的通知）。
 
-**時間設定**：`--duration` 請在**預計恢復時間之後再多預留約 35 分鐘**（`PoolHostBriefOffline` 會在恢復後持續約 30 分鐘才隨視窗過去自動清除）。提前解除 silence 前，務必先確認該 `server_id` 的相關告警都已清除，避免一解除就立刻送出尚未過視窗的 `PoolHostBriefOffline`。
+**時間設定**：目前 `PoolHostBriefOffline` 仍為 shadow（只到 `shadow-null`），`--duration` 只需涵蓋**預計維護時間**，主機恢復後即可解除 silence，不要多留 35 分鐘，以免恢復後白白壓掉同一 `server_id` 的 `PoolHostOffline`／`PoolHostStatusMissing`。**日後 `PoolHostBriefOffline` 升級送 Telegram 後**，才需在預計恢復時間之後再多預留約 35 分鐘（`PoolHostBriefOffline` 會在恢復後持續約 30 分鐘才隨視窗過去自動清除），並於解除前確認它也已清除。目前提前解除 silence 前，只須確認會通知的 4 條告警（`PoolHostOffline`、`PoolHostStatusMissing`、`PoolStatusUnreadable`、`PoolStatusExporterDown`）已清除即可。
 
 ```bash
 cd /home/ubuntu/SkyEye
 
-# 新增 silence（將 SERVER_ID 換成 pool-win 或 pool-ubuntu；duration = 預計維護時間 + 恢復後 35m 緩衝）
+# 新增 silence（將 SERVER_ID 換成 pool-win 或 pool-ubuntu；目前 duration 涵蓋預計維護時間即可，待 PoolHostBriefOffline 日後升級再加恢復後 35m 緩衝）
 sudo docker compose exec -T alertmanager amtool silence add \
   --alertmanager.url=http://127.0.0.1:9093 \
   --duration=2h \
@@ -109,9 +109,9 @@ sudo docker compose exec -T alertmanager amtool silence query \
   --alertmanager.url=http://127.0.0.1:9093 \
   'product="runner-pool"'
 
-# 維護提前完成時：先確認該 server_id 已無任何 pending/firing 告警（回傳 []），再解除 silence
+# 維護提前完成時：目前僅需確認會通知的 4 條告警在該 server_id 已無 pending/firing（回傳 []），即可解除 silence（不必等 shadow 中的 PoolHostBriefOffline 清除）
 curl -fsS --get http://127.0.0.1:9090/api/v1/query \
-  --data-urlencode 'query=ALERTS{product="runner-pool",server_id="SERVER_ID"}' | jq -c '.data.result'
+  --data-urlencode 'query=ALERTS{product="runner-pool",server_id="SERVER_ID",alertname=~"PoolHostOffline|PoolHostStatusMissing|PoolStatusUnreadable|PoolStatusExporterDown"}' | jq -c '.data.result'
 sudo docker compose exec -T alertmanager amtool silence expire \
   --alertmanager.url=http://127.0.0.1:9093 <SILENCE_ID>
 ```
