@@ -4,15 +4,19 @@ groups:
   # polls POOL_STATUS_<HOST> repository variables per ai-workflow's
   # pool/docs/status.md contract.
   #
-  # Every rule starts in shadow (notification_mode: shadow -> shadow-null).
-  # Promotion follows runbooks/trading-alert-promotion.md and pool-alerting S7.
+  # 2026-12 (pool-alerting S7): 4 alerts promoted (notification_mode removed;
+  # email remains dormant) — PoolHostOffline and PoolHostStatusMissing (High ->
+  # telegram-high, 4h repeat), PoolStatusUnreadable and PoolStatusExporterDown
+  # (Medium -> telegram-medium). The other 7 alerts remain in shadow
+  # (notification_mode: shadow -> shadow-null).
   - name: runner-pool
     interval: 1m
     rules:
-      # Per-host available memory thresholds (bytes). Both win and ubuntu start at
+      # Per-host available memory thresholds (bytes). Both win and ubuntu stay at
       # 2,500 MiB (2500 * 1048576 = 2621440000, matching status.md's avail_mb *
-      # 1048576 conversion). S7 shadow review will record each host's real
-      # minimum under load and tune host="ubuntu" independently here if needed.
+      # 1048576 conversion). During S7 shadow (2026-11-27–12-01), minimum available
+      # memory under full heavy load was 4,790 MiB on win and 4,846 MiB on ubuntu
+      # (never below 2,500 MiB), so ubuntu does not need a separate threshold.
       - record: pool_guard_memory_low_threshold_bytes
         labels:
           host: win
@@ -39,7 +43,6 @@ groups:
           severity: High
           product: runner-pool
           server_id: "pool-{{ $labels.host }}"
-          notification_mode: shadow
         annotations:
           summary: "Runner pool host pool-{{ $labels.host }} status has not updated for {{ $value | humanizeDuration }}"
           runbook_url: "https://github.com/wanth1997/SkyEye/blob/master/runbooks/runner-pool-offline.md"
@@ -53,7 +56,6 @@ groups:
           severity: High
           product: runner-pool
           server_id: "pool-{{ $labels.host }}"
-          notification_mode: shadow
         annotations:
           summary: "Runner pool host pool-{{ $labels.host }} status variable is missing from GitHub"
           runbook_url: "https://github.com/wanth1997/SkyEye/blob/master/runbooks/runner-pool-offline.md"
@@ -109,6 +111,9 @@ groups:
 
       # Uses per-host pool_guard_memory_low_threshold_bytes when defined, with a
       # 2,500 MiB default fallback for newly added hosts (e.g. ubuntu2).
+      # S7 shadow (2026-11-27–12-01): minimum under full heavy load was win
+      # 4790 MiB and ubuntu 4846 MiB (never below 2500 MiB); threshold stays
+      # 2500 MiB for both hosts, with no separate ubuntu threshold.
       - alert: PoolGuardMemoryLow
         expr: |
           (
@@ -177,7 +182,6 @@ groups:
           severity: Medium
           product: runner-pool
           server_id: monitoring-prod
-          notification_mode: shadow
         annotations:
           summary: "pool-status exporter cannot read GitHub variables (not a pool host outage); check pool_status_exporter_read_errors_total"
           runbook_url: "https://github.com/wanth1997/SkyEye/blob/master/runbooks/runner-pool-offline.md"
@@ -192,7 +196,6 @@ groups:
           severity: Medium
           product: runner-pool
           server_id: monitoring-prod
-          notification_mode: shadow
         annotations:
           summary: "pool-status exporter is down or not being scraped by Prometheus (not a pool host outage)"
           runbook_url: "https://github.com/wanth1997/SkyEye/blob/master/runbooks/runner-pool-offline.md"
@@ -213,6 +216,11 @@ groups:
       # recorded up to 1m after PoolHostOffline's last firing sample cannot
       # trigger a spurious 1-minute BriefOffline ~30m after recovery.
       # Trade-off: PoolHostOffline firing 後約 32 分鐘內的第二次短暫中斷不會另外通知。
+      #
+      # Threshold stays at 120s (S7 shadow, 2026-11-27–12-01): normal
+      # age-at-read-time A had p99 win 58s / ubuntu 31s and max 74s. No actual
+      # reboot occurred during shadow, so outage gap G has not been measured yet
+      # and the threshold was not lowered to 90s.
       - alert: PoolHostBriefOffline
         expr: |
           (
