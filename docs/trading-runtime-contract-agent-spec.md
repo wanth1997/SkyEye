@@ -3,9 +3,9 @@
 > SkyEye 的 consumer 已有 [probe](../agents/alloy/trading/probe.sh) 與 [contract fixtures](../tests/fixtures/tnauqquant/)。本文件定義 producer 端的 manifest 與 done marker。交接時核對 tnauqquant 版本；現行監控 target 由 [inventory](../prometheus/rules/trading-targets.yml) 決定。
 
 
-> **Copy/paste handoff:** 將本文件完整貼給負責 tnauqquant 的 agent。該 agent 不需要本次對話的其他內容。
+> **現行 producer 契約。** 交接時使用[第 4 節的 schema v1](#4-exact-version-1-contract)、[第 8 節的驗收條件](#8-acceptance-criteria)及 SkyEye fixtures。
 >
-> **For agentic workers:** Use a dedicated worktree from the latest `origin/master`. Implement task-by-task with tests first. Do not touch a live process, sidecar, exchange, credential, or real order.
+> **原始實作派工（`82d6d92`）。** 以下目標、授權、worktree 快照、實作清單與交付指示記錄當次建置。日後的 producer 變更須依當次派工確認授權、版本與工作樹狀態。
 
 **Goal:** 讓既有 `scripts/tq live run --human <config>` 在不改變 operator 啟動方式的前提下，為 SkyEye 產生可驗證的 run manifest 與 structured done marker，使 PID、config、log、run identity 與完成原因能可靠綁定。
 
@@ -15,7 +15,7 @@
 
 ## 1. User Authorization and Hard Boundaries
 
-Owner 已核准修改 Trading repo，但授權範圍只包含 runtime metadata 與 monitoring contract。
+在 `82d6d92` 的原始派工中，owner 當時只核准該次 Trading repo 的 runtime metadata 與 monitoring contract 實作。以下為該次派工範圍。
 
 ### In scope
 
@@ -39,7 +39,7 @@ Owner 已核准修改 Trading repo，但授權範圍只包含 runtime metadata �
 
 Paths under `cmd/`, `internal/`, `scripts/` and `docs/` in the producer implementation checklist are relative to the tnauqquant checkout. The matching SkyEye consumer samples are in the [fixture directory](../tests/fixtures/tnauqquant/).
 
-目前 primary tnauqquant worktree 有既存未提交變更，不能直接使用。開始前執行：
+原派工記錄當時 primary tnauqquant worktree 有未提交變更。下列路徑、分支、指令與檔案清單是當時的工作樹快照。
 
 ```bash
 cd /Users/tinghsu/projects/tnauqquant
@@ -52,7 +52,7 @@ git worktree add -b feat/trading-run-contract \
 cd /Users/tinghsu/projects/tnauqquant-trading-run-contract
 ```
 
-若 branch 或 worktree path 已存在，停止並回報，不得重用另一個 agent 的 branch/worktree。進入 worktree 後先完整閱讀：
+原派工要求遇到既有 branch 或 worktree 時回報，並列了下列待讀檔案。
 
 ```text
 AGENTS.md
@@ -317,6 +317,8 @@ critical marker > duplicate process > binding invalid > unexpected/down > safe c
 
 ## 5. Exact File Plan
 
+第 5–7 節保留 `82d6d92` 的建置計畫、實作步驟及當時的測試命令。
+
 ### Create
 
 ```text
@@ -346,6 +348,8 @@ docs/work-log.md
 Do not modify files outside this list unless a compile/test failure proves a direct dependency. Report the dependency before expanding scope.
 
 ## 6. Implementation Tasks
+
+以下任務與命令屬於原始實作派工。
 
 ### Task 1: Atomic runstate package
 
@@ -556,6 +560,8 @@ git rebase origin/master
 
 ## 7. Required Verification
 
+本節保留原始 producer 派工使用的測試環境與命令。
+
 Run all commands from the dedicated worktree. No live command is authorized.
 
 ```bash
@@ -604,7 +610,7 @@ The final response must report each command and actual pass/fail result. Do not 
 
 ## 9. Delivery Back to SkyEye
 
-After implementation, send the SkyEye agent:
+原派工的交付清單如下，供核對該次實作紀錄。
 
 - Branch name and final commit SHA。
 - Exact base `origin/master` SHA。
@@ -613,4 +619,4 @@ After implementation, send the SkyEye agent:
 - Full verification summary。
 - Any deviation from this schema; deviations require SkyEye owner approval before merge。
 
-Do not push or open a PR unless the owner explicitly requests publishing. Keep the worktree available for cross-repo integration review.
+當時的發布安排是保留 worktree 供跨 repo 驗收，只有 owner 明確要求才發布。

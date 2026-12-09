@@ -127,7 +127,9 @@ The installer must not start, stop, or restart the trading process. If `current.
 
 ## Rotation, revocation and retirement
 
-- Rotate a token by authorizing a new token for the two push apps, replacing only this host's `config.env`, restarting Alloy and verifying both streams before revoking the old token.
+- **macOS:** rotate a token by authorizing a new token for the two push apps, replacing only this host's `config.env`, restarting Alloy and verifying both streams before revoking the old token.
+- **Linux:** the [Trading log fragment](../agents/alloy/trading/config-linux.alloy.tmpl) and [shared textfile fragment](../agents/alloy/trading/config-linux-metrics.alloy.tmpl) forward to the host’s existing `loki.write.central` and `prometheus.remote_write.central`. Rotate the credential where the base Alloy configuration defines each receiver, using that host’s full existing settings. Preserve all strategy fragments and all other products’ journal and scrape mappings.
+- **Before revoking the old token on either platform:** verify successful Access requests made by this host’s running Alloy with the replacement token on both push applications after cutover, plus fresh samples and log entries for Trading and each co-located source that sends them. If either credential identity or stream is unconfirmed, keep the old credential valid. [Central rotation procedure](operations.md#cf-access-service-token-skyeye-agent-push)
 - To retire one strategy, run `scripts/trading-target remove` (PR, merge, `scripts/central-deploy`) first so `TradingTelemetryMissing` cannot fire, then `sudo agents/alloy/trading/setup-linux.sh retire --strategy STRATEGY` on the host; see [Add or remove a Trading target](../agents/alloy/trading/README.md#add-or-remove-a-trading-target).
 - To retire a whole host, retire each strategy as above, then stop Alloy, revoke the host token and archive remaining host state.
 - Never reuse the development token on production or leave the development target active after that Mac stops running Trading.

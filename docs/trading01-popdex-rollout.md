@@ -8,7 +8,7 @@
 > - `tests/trading/test-central-deploy.sh` 演練 R5 的兩個 `git restore` 與之後的部署。
 > - `tests/alloy/test-upgrade-linux.sh` 覆蓋 `upgrade-linux.sh`，包括 R2-CRITICAL 讀取的 record 路徑。
 >
-> **歷史程序。** 本文保留 2026-11-14 的安裝、驗收與回復演練。Mainnet 與舊 PopDEX BTC 已從 Git inventory 移除（`65b15ea`）。原路徑供上述測試擷取指令。值班請用 `scripts/trading-target list` 查現行 target，依 [Trading 安裝手冊](../agents/alloy/trading/README.md#add-or-remove-a-trading-target)處理。
+> **歷史程序。** 本文保留 2026-11-14 的安裝、驗收與回復演練。Mainnet 於 `2e2817f` 退役，舊 PopDEX BTC 於 `65b15ea` 自 Git inventory 移除。原路徑供上述測試擷取指令。值班請用 `scripts/trading-target list` 查現行 target，依 [Trading 安裝手冊](../agents/alloy/trading/README.md#add-or-remove-a-trading-target)處理。
 
 ## 這次會改什麼
 

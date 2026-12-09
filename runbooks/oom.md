@@ -21,6 +21,8 @@ Linux's OOM killer activated at least once in the last 5 minutes. Something on t
 
 ## Immediate actions
 
+Use the firing `instance` and `product` as `$INSTANCE` and `$HOST_PRODUCT`. Confirm `$SERVER` from the alert’s `server_id` or from `group by (server_id) (node_vmstat_oom_kill{instance="$INSTANCE",product="$HOST_PRODUCT"})`. Investigate each matching host if the labels identify more than one. Shared hosts use a host product such as `services` while application metrics and journals carry their own products. [System rule](../prometheus/rules/system.yml)
+
 On the affected host:
 
 ```bash
@@ -34,24 +36,28 @@ free -h
 ps auxf --sort=-%mem | head -15
 ```
 
+Identify the victim’s PID, command and cgroup or unit in the kernel journal. For a surviving PID confirm the owning unit with `systemctl status "$PID"`. If the PID has exited, use the incident-time kernel and service journal before attributing the failure to an application.
+
 From central Grafana:
 
 ```
 # Pre-kill RSS trend of the backend
-process_resident_memory_bytes{product="$PRODUCT",job="ppclub-backend"}[30m]
+process_resident_memory_bytes{server_id="$SERVER"}[30m]
 
 # Host memory trend
-(1 - node_memory_MemAvailable_bytes{product="$PRODUCT"} / node_memory_MemTotal_bytes{product="$PRODUCT"}) * 100
+(1 - node_memory_MemAvailable_bytes{instance="$INSTANCE",product="$HOST_PRODUCT",server_id="$SERVER"} / node_memory_MemTotal_bytes{instance="$INSTANCE",product="$HOST_PRODUCT",server_id="$SERVER"}) * 100
 ```
 
 In central Loki:
 
 ```
-{product="$PRODUCT"} |= "MemoryError"
-{product="$PRODUCT"} |~ "killed process|out of memory"
+{server_id="$SERVER"} |= "MemoryError"
+{server_id="$SERVER"} |~ "killed process|out of memory"
 ```
 
 ## If the backend was the victim
+
+Use the following status and health checks only if the victim belonged to the LinkCourt API on PROD02. For another service, follow its own unit and health endpoint.
 
 ```bash
 sudo systemctl status linkcourt.service
@@ -73,9 +79,11 @@ If a runaway metric is found, remove the rule / scrape / instrumentation adding 
 
 ## Verify recovery
 
+Both queries should return fresh data for the affected host. An empty result leaves recovery unconfirmed.
+
 ```
-increase(node_vmstat_oom_kill[30m]) == 0   # no new OOMs in last 30 min
-node_memory_MemAvailable_bytes{product="$PRODUCT"} / node_memory_MemTotal_bytes{product="$PRODUCT"} > 0.2
+increase(node_vmstat_oom_kill{instance="$INSTANCE",product="$HOST_PRODUCT",server_id="$SERVER"}[30m]) == 0   # no new OOMs in last 30 min
+node_memory_MemAvailable_bytes{instance="$INSTANCE",product="$HOST_PRODUCT",server_id="$SERVER"} / node_memory_MemTotal_bytes{instance="$INSTANCE",product="$HOST_PRODUCT",server_id="$SERVER"} > 0.2
 ```
 
 ## Post-incident

@@ -59,7 +59,12 @@ The current cron entry is `0 19 * * *` on the UTC host. `list` checks manifests 
 
 ## Retry and verify
 
-After addressing the cause, run the installed script once. Each invocation creates a distinct snapshot ID within its UTC date. The script holds a lock and retries transient publication failures within its time budget.
+First inspect the command scheduled by the host’s installed cron and the writer file it actually invokes. The [generation writer](../scripts/backup-prometheus.sh) takes a lock, creates a distinct snapshot ID under `generations/<UTC-date>/` and publishes `MANIFEST.json` last. The legacy writer syncs into the date prefix itself. If the installed writer is unknown, establish its version before retrying.
+
+- **Generation writer:** once the cause is addressed and the lock is free, use the immediate retry below from that installed checkout. Transient publication retries are bounded by its time budget.
+- **Legacy date-prefix writer:** skip the retry block. Confirm there is no backup in progress or about to overlap with cron. The writer chooses the current UTC date. Check S3 recursively and run only when that date’s entire prefix has **no objects**, including partial uploads. If it has been used or its contents cannot be verified, wait for a confirmed unused UTC date. Use the [legacy restore instructions](../docs/operations.md#legacy-recovery-on-a-checkout-without-the-helper) to assess its output.
+
+For the generation writer at the standard install path:
 
 ```bash
 cd /home/ubuntu/SkyEye
@@ -68,8 +73,6 @@ sudo scripts/restore-prometheus.sh list
 ```
 
 Match the `backup OK` generation to the list, then follow [fetch and verify](../docs/operations.md#restore-prometheus-tsdb-from-s3-snapshot) to establish restorability without switching live data. Confirm that the reported success time advances, the age falls below 30 hours and the relevant alert clears.
-
-For an installation still running the legacy date-prefix writer, same-day retries can mix objects and there is no completion marker. Use the [legacy restore instructions](../docs/operations.md#legacy-recovery-on-a-checkout-without-the-helper) for a checkout without the helper.
 
 ## Local snapshot pressure
 

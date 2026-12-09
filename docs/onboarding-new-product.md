@@ -32,7 +32,9 @@ Choose the product label and a stable `server_id` for the host. Metrics and logs
 
 ### 2. Service team side — Alloy agent (10 min)
 
-On the target host (not SkyEye):
+Use the following example only on a **new, dedicated single-product Linux host**. For an already enrolled or shared host, go directly to [Shared host](#shared-host-multiple-products-on-one-machine). Start from the host’s complete existing configuration and add the new sources to its mappings before rendering. The installer replaces the managed configuration file. [Alloy setup](../agents/alloy/README.md#shared-hosts-multiple-products-on-one-machine)
+
+On the new dedicated host:
 
 ```bash
 cd /home/ubuntu
@@ -100,7 +102,7 @@ Open the Node Exporter dashboard in Hosts and select the host’s `server_id`. C
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| `401 Unauthorized` in alloy log | Wrong CF Access Client ID / Secret | Re-export from 1Password; `sudo -E bash setup.sh` (not plain sudo — `-E` preserves env) |
+| `401 Unauthorized` in alloy log | Wrong CF Access Client ID / Secret | From the checkout root, restore the host’s complete settings and assigned credentials, then run `sudo -E bash agents/alloy/setup.sh`. For a shared host use the mappings above. |
 | `403 Forbidden` | Service Token exists but the Access App didn't accept it | In CF Zero Trust → Access → Applications, verify that the relevant push applications allow the credential assigned to the host |
 | Logs push but metrics don't | `PROM_PUSH_URL` unset (script runs in log-only mode) | Export the var + re-run setup |
 | Host metrics arrive but the app scrape is missing | App scrape is optional or labeled per target | Check `APP_METRICS_TARGET` or `APP_METRICS_PRODUCT_MAP` and query `up` by `server_id` and app job. |

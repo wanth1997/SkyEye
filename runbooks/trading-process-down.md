@@ -20,11 +20,9 @@ On the affected host, use the strategy’s configured manifest and marker paths.
 
 ```bash
 ps ax -o pid=,lstart=,command= | grep '[q]uant'
-jq '{state, pid, strategy}' "$TQ_RUN_MANIFEST"
-if [ -f "$TQ_DONE_MARKER" ]; then
-  jq '{reason, pid, strategy}' "$TQ_DONE_MARKER"
-fi
 ```
+
+Run the [local binding check](trading-critical-safety-state.md#local-binding-check) with that strategy’s instance settings. It compares `run_id`, `instance_id`, `strategy`, PID and the launch config hash of a present marker, plus the expected executable, config and log paths. It reports whether the marker is absent. For a live PID compare its start time and command with the manifest before attributing any activity to it.
 
 For Linux, inspect `skyeye-trading-probe@STRATEGY.service` and that instance’s `tnauqquant-STRATEGY.prom`. On macOS use the configured textfile directory and `tnauqquant.prom`. [Platform-specific probe checks](trading-telemetry-missing.md#immediate-actions)
 

@@ -29,7 +29,7 @@ tail -n 100 "$(brew --prefix)/var/log/alloy.err.log"
 ls -l "$(brew --prefix)/var/lib/alloy/trading-textfile/tnauqquant.prom"
 ```
 
-If the probe output is fresh but central metrics are missing, inspect Alloy for `401`, `403`, DNS or connection errors. Rotate/re-authorize only that host's dedicated service token; do not copy another host's token.
+If the probe output is fresh but central metrics are missing, inspect Alloy for `401`, `403`, DNS or connection errors. Identify the credential used by each receiver. The Trading Mac reads `config.env`. Linux Trading shares the host’s base `prometheus.remote_write.central` and `loki.write.central` receivers with other sources. Follow the [host-specific rotation checks](../docs/trading-new-server-handoff.md#rotation-revocation-and-retirement) to preserve all mappings and establish that the replacement credential delivered both streams before revocation.
 
 Restarting Alloy or reloading the probe launchd job is allowed after diagnosis because neither controls the trading process. Never restart Trading merely to clear this alert.
 

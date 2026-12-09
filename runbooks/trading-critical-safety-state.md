@@ -20,15 +20,66 @@ Do not archive or overwrite current state. Do not assume the ERROR is harmless o
 ```bash
 cd "$TQ_REPO_ROOT"
 ps ax -o pid=,lstart=,command= | grep '[q]uant'
-jq '{state, pid, strategy, config_sha256}' "$TQ_RUN_MANIFEST"
-if [ -f "$TQ_DONE_MARKER" ]; then jq '{reason, pid, strategy, config_sha256}' "$TQ_DONE_MARKER"; fi
 shasum -a 256 "$TQ_CONFIG_PATH"
-tail -n 200 "$(jq -er '.log_path' "$TQ_RUN_MANIFEST")"
 ```
 
-Compare `run_id`, `strategy`, `instance_id`, PID and config SHA-256 between manifest and marker. If only `tnauqquant_config_snapshot_match` is `0`, the running process and its manifest-bound log remain observable, but the on-disk config has changed since launch; preserve both hashes and do not rewrite the manifest to hide the drift. Then inspect the actual long/short inventory on both exchanges and decide whether an operator-led neutralization or shutdown is required.
+Use the [local binding check](#local-binding-check) before inspecting the source log. An absent marker is possible during an active run. If a marker exists, its binding must agree with the manifest. If only `tnauqquant_config_snapshot_match` is `0`, the running process and its manifest-bound log remain observable, but the on-disk config has changed since launch; preserve both hashes and do not rewrite the manifest to hide the drift. Then inspect the actual long/short inventory on both exchanges and decide whether an operator-led neutralization or shutdown is required.
 
 The marker is first-critical-wins. Never replace it with a safe marker to make the alert disappear.
+
+### Local binding check
+
+On the affected host, use Bash with the affected strategy’s configured `TQ_*` values. Set `TEXTFILE` to this instance’s [platform-specific probe output](trading-telemetry-missing.md#immediate-actions) and confirm its timestamp is fresh. For a live process, compare its PID, executable, start time and config path with the manifest. The [probe](../agents/alloy/trading/probe.sh) checks PID and start time for `process_identity_ok`. A zero process count leaves no live PID to verify. `config_snapshot_match` independently compares the current config with the launch hash.
+
+```bash
+awk '/^tnauqquant_(probe_timestamp_seconds|process_count|process_identity_ok|strategy_identity_ok|config_snapshot_match|log_binding_ok|marker_binding_ok)[{ ]/ {
+  name=$1; sub(/\{.*/, "", name); print name, $NF
+}' "$TEXTFILE"
+```
+
+The check below reads only local metadata. It requires the manifest to match the configured deployment and every binding field of a present marker. It also requires the raw log to be a regular file in the configured log directory, match the strategy’s exact glob and be named for this run. Confirm the installed glob identifies this strategy’s files. If the file is missing, the glob is ambiguous or the check fails, preserve the evidence and leave the log unread. [Trading raw log glob](../agents/alloy/trading/README.md#tighten-an-installed-raw-log-glob)
+
+```bash
+check_run_binding() (
+  set -u
+  marker=/dev/null
+  count=0
+  if [[ -e "$TQ_DONE_MARKER" || -L "$TQ_DONE_MARKER" ]]; then
+    [[ -f "$TQ_DONE_MARKER" && -r "$TQ_DONE_MARKER" ]] || return 1
+    marker=$TQ_DONE_MARKER
+    count=1
+  fi
+  log_path=$(jq -ers --slurpfile marker "$marker" --argjson count "$count" \
+    --arg strategy "$TQ_STRATEGY" --arg instance "$TQ_INSTANCE_ID" \
+    --arg exe "$TQ_EXECUTABLE" --arg cfg "$TQ_CONFIG_PATH" --arg done "$TQ_DONE_MARKER" '
+    select(length == 1) | .[0] as $m |
+    select($m.schema_version == 1 and $m.state == "running" and
+           $m.strategy == $strategy and $m.instance_id == $instance and
+           $m.executable == $exe and $m.config_path == $cfg and $m.done_marker_path == $done and
+           ($m.pid | type == "number" and . > 0) and
+           ($m.config_sha256 | test("^[0-9a-f]{64}$")) and
+           ($m.run_id | test("^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")) and
+           ($m.log_path | startswith("/") and (split("/") | last) == ($m.run_id + ".raw.log")) and
+           ($marker | length) == $count and
+           all($marker[]; . as $d | $d.schema_version == 1 and
+               all(["run_id","instance_id","strategy","pid","config_sha256"][];
+                   . as $k | $d[$k] == $m[$k]))) | $m.log_path
+  ' "$TQ_RUN_MANIFEST") || return 1
+  pattern=${TQ_RAW_LOG_GLOB##*/}
+  [[ -f "$log_path" && ! -L "$log_path" &&
+     "${log_path%/*}" -ef "${TQ_RAW_LOG_GLOB%/*}" &&
+     "${log_path##*/}" == $pattern ]] || return 1
+  if (( count )); then
+    echo 'Manifest, marker and log binding match.'
+  else
+    echo 'Manifest and log binding match. No marker is present.'
+  fi
+  if [[ ${1:-} == read-log ]]; then tail -n 200 -- "$log_path"; fi
+)
+check_run_binding || { echo 'Binding unconfirmed. Leave the log unread.' >&2; false; }
+```
+
+The default check prints only the result. After the local process checks and incident authorization, `check_run_binding read-log` repeats the binding checks before reading the last 200 lines from the verified path. Keep raw log contents on the source host.
 
 ## Silencing
 

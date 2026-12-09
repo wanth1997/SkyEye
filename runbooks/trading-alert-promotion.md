@@ -153,6 +153,7 @@ Canary 通過且 Wan 核准後才開。
 - 三條 rule 改 `page`。`TradingCriticalSafetyState` 要先升，或同一個 commit。
 - 更新 `prometheus/rules/tests/trading.test.yml` 裡這三條的預期 label。
 - 拿掉 email route 的 `notification_mode="page"`，非 Trading 的 High 才開始送 email。
+- 步驟 D 的 email matcher 同時影響已升級、沒有 `notification_mode` 的 `PoolHostOffline` 與 `PoolHostStatusMissing`。兩者原有的 `telegram-high` 繼續投遞，另外會收到 `email-high`；shadow 仍走 `shadow-null`，Medium 維持原路由。同一份 PR 要更新 [runner pool 路由測試](../tests/runner-pool/test-alert-routing.sh)中對 matcher 的靜態斷言、上述兩個 High 的實際投遞與一般無 mode High 的收件預期，並同步 [runner pool 值班手冊](runner-pool-offline.md)。
 - 把 `tests/trading/test-alert-routing.sh` 的 `High without a mode stays on Telegram` 改成兩個 sink 都收到。
 - 同步[專案規則](../AGENTS.md)、[專案概況](../docs/project-brief.md)、[告警對照表](README.md)與[程序告警手冊](trading-process-down.md)中的 email 與 shadow 狀態。
 

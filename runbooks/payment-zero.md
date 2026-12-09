@@ -90,11 +90,22 @@ sudo journalctl -u linkcourt.service -u linkcourt-scheduler.service -f | grep -i
 
 ## Verify recovery
 
+Use the rule’s six-hour ratio for recovery. Its inputs cover every matching counter series. The `product="ppclub"` label is attached to the alert after evaluation. During the rule’s hours and with the minimum create count met, this comparison confirms the ratio recovered. Check the firing state of `PaymentSuccessRateLow` as well: leaving the hours or dropping below the traffic floor can clear the alert without a ratio recovery. [Business rule](../prometheus/rules/business.yml)
+
+```promql
+sum(increase(ppc_payment_success_total[6h]))
+/
+sum(increase(ppc_payment_created_total{status="ok"}[6h]))
+>= 0.3
+```
+
+Use the following product-filtered views to diagnose PPClub traffic:
+
 ```
 # Per-method success in last 15 min
 sum by (method) (increase(ppc_payment_success_total{product="ppclub"}[15m])) > 0
 
-# Compare the same six-hour ratio with the rule threshold
+# PPClub-labeled counters only
 sum(increase(ppc_payment_success_total{product="ppclub"}[6h]))
 /
 sum(increase(ppc_payment_created_total{product="ppclub",status="ok"}[6h]))

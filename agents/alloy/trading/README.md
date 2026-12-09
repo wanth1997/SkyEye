@@ -181,8 +181,7 @@ full shadow → canary process.
    records the commit. It
    refuses untracked files under `prometheus/`, `alertmanager/`,
    `grafana/dashboards/`, `grafana/provisioning/` and `loki/rules/`, because
-   those directories go live unvalidated; the only allowed local file there is
-   `alertmanager/secrets/tg_token`.
+   those directories go live unvalidated. The [deployment script](../../../scripts/central-deploy) defines the exceptions in `ALLOWED_LOCAL_FILES`. See the [Alertmanager secrets guide](../../../alertmanager/secrets/README.md) for the file requirements.
 
 **Remove** (central first, so `TradingTelemetryMissing` cannot fire):
 

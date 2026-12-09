@@ -10,7 +10,9 @@ absent(up{job="integrations/unix"} == 1)   # for: 5m, severity High
 
 > No remote agent is delivering metrics — check cloudflared and the Access service token
 
-連續五分鐘找不到值為 1 的 `job="integrations/unix"` series。中央自己的 node-exporter（`job="monitoring-host"`）不算在內。Windows 主機（`job="integrations/windows"`）也不算：它們各自用專屬的 Access token，不能代表 Linux agents 共用的那一個。通常每台主機的告警也會同時出現；這條告警指出它們的共同原因，不必逐台查。
+連續五分鐘找不到值為 1 的 `job="integrations/unix"` series。中央自己的 node-exporter（`job="monitoring-host"`）不算在內。只要還有一台 Unix 主機回報 `up=1`，這條聚合規則就不會 firing。單台無聲時，`BackendDown` 與主機資源規則也可能因輸入 series 消失而無法觸發。Windows（`integrations/windows`）與 Trading 的缺訊規則各有自己的監測範圍。[Unix 聚合規則](../prometheus/rules/stack-health.yml)、[應用規則](../prometheus/rules/app.yml)
+
+依實際納管清單逐一比對 `server_id`。[復原查詢](#verify-recovery)回傳各主機最近一次可見的成功樣本時間；隔一個 scrape interval 再查一次，確認清單中的每台都有結果且時間往前。缺列、停在舊時間或只有 `up=0` 的主機都要個別排查。
 
 ## Likely causes
 
@@ -59,9 +61,11 @@ curl -fsS 'http://127.0.0.1:9090/api/v1/query' --data-urlencode 'query=up{job="i
 ## Verify recovery
 
 ```promql
-count(up{job="integrations/unix"} == 1)   # 回到正常的 agent 數
+max by (server_id) (timestamp(up{job="integrations/unix"} == 1))
 sum(rate(loki_distributor_lines_received_total[5m])) > 0
 ```
+
+逐台核對上述 Unix 樣本與預期主機清單，也在 Loki 按 `server_id` 檢查各應有來源的新記錄。全域寫入總量只表示至少有來源在送資料。
 
 Agent 在本機有 buffer 並會重試，恢復後幾分鐘內會補送。中斷太久時，部分資料可能遺失。
 
