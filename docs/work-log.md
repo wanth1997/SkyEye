@@ -15,6 +15,19 @@
 ---
 -->
 
+## 2026-12-10 07:20 — 監控文件與 runbook 對照設定校正
+
+**改動摘要：** 以 repo 內 Alloy、Alertmanager、Prometheus rules 與腳本的現行設定為準，校正 operations、onboarding、交易監控規格與 17 份 runbook（告警名稱、檔案路徑、指令、恢復條件），把已完成的監控計畫、phase 變更紀錄與 superpowers 計畫／規格移到 `docs/archive/`，新增 `docs/README.md` 索引。runbook 檔名未改，告警的 runbook 連結不受影響；部署步驟只改文字與連結。
+
+**修改的檔案：**
+- `docs/operations.md`、`docs/onboarding-new-product.md`、`docs/trading-*.md`、`agents/alloy/trading/README.md` — 對齊現行設定。
+- `runbooks/*.md` — 校正告警名稱、路徑與處置步驟描述。
+- `docs/archive/` — 歸檔 15 份已完成計畫與紀錄（含根目錄 `monitoring-plan-v2.md`）。
+- `docs/README.md` — 新增文件索引。
+- `docs/work-log.md` — 本次紀錄。
+
+**原因/備註：** 只動文件。使用者 2026-12-10 授權 docs-only 修改直接推進（repo 暫停中仍適用）。Code review R1 NOT_READY（13 MAJOR）→ R2 NOT_READY（4 MAJOR）→ R3 READY。
+
 ## 2026-12-02 01:10 — runner 池 4 條核心告警從 shadow 升級成 Telegram 通知（WAN-1204）
 
 **改動摘要：** ai-workflow pool-alerting 計畫 S7。shadow 觀察（2026-11-27 06:00Z～12-01 16:26Z）只有改名窗口內預期的 `PoolHostStatusMissing`，沒有誤報；amtool 測試訊息經 runner-pool route 送達 Telegram。拿掉 `PoolHostOffline`、`PoolHostStatusMissing`（High）與 `PoolStatusUnreadable`、`PoolStatusExporterDown`（Medium）的 `notification_mode: shadow`，其他 7 條仍是 shadow。門檻不變，量到的值寫進規則註解。
