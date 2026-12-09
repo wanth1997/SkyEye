@@ -2,7 +2,7 @@
 
 - Linear: WAN-928
 - Request: popdex-multi-accounts-20261126
-- 狀態: S1 實作完成並通過非 Docker 驗證（2026-11-26）；Docker／promtool 檢查 PENDING（待主機恢復 Docker 後補跑）
+- 狀態: S1 與 S3 的 inventory 變更已合併。新 lane 已有運作紀錄，中央與主機退場另需各自驗收。
 
 ## 目標
 
@@ -225,17 +225,17 @@ TQ_EXECUTOR_MAP=popdex-main=popdex,popdex-rot2=popdex
 
 - [x] S1 `POPDEX-MULTI-20261126` WAN-928 — 實作雙帳號 `TQ_EXECUTOR_MAP` probe、env example、recording rules、Grafana 分項面板、測試與 onboarding 文件
   files: agents/alloy/trading/probe.sh, agents/alloy/trading/linux-common.sh, agents/alloy/trading/setup-linux.sh, agents/alloy/trading/deployment-linux-popdex-multi-accounts.env.example, agents/alloy/trading/README.md, prometheus/rules/trading.yml, prometheus/rules/trading-targets.yml, prometheus/rules/tests/trading.test.yml, grafana/dashboards/Trading/trading-strategy-detail.json, docs/trading01-popdex-multi-accounts-onboarding.md, tests/trading/test-probe.sh, tests/trading/test-probe-equivalence.sh, tests/trading/test-linux-setup.sh, tests/trading/test-central-config.sh, tests/trading/test-dashboard-semantics.sh, docs/plans/popdex-multi-accounts.md
-  狀態: 已完成實作與非 Docker 驗證；Docker／promtool 項目 PENDING（待本機 Docker 恢復後補跑）
+  狀態: S1 已合併（`589d4ae`）。實作階段的非 Docker 驗證與當時的缺項保留在下方紀錄。
 
 - [ ] S2 `POPDEX-MULTI-DEPLOY` WAN-928 — 依 `docs/trading01-popdex-multi-accounts-onboarding.md` 執行 Trading01 host rollout、monitoring-prod `central-deploy`、canary 核對與 Stage 1 切換
   after: S1 (merged)
   kind: deploy（等 tnauqquant manager 通知切換時間後另派 operator）
-  狀態: 未開始
+  狀態: 11-27 工作記錄已記載新 lane 穩定運作。各項現場簽收以 operator 紀錄為準。
 
-- [x] S3 `POPDEX-BTC-RETIRE` WAN-928 — 新 lane 穩定觀察後，依先中央後 host 順序移除 `popdex-btc` inventory 與 retire host probe
+- [ ] S3 `POPDEX-BTC-RETIRE` WAN-928 — 新 lane 穩定觀察後，依先中央後 host 順序移除 `popdex-btc` inventory 與 retire host probe
   after: S2 (accepted)
   kind: deploy（確認不回退後由 operator 執行）
-  狀態: repo 步驟完成，待 central-deploy 與 host retire
+  狀態: repo 步驟已合併（`a9a2cd1`）。完成整個 S3 尚需中央 applied SHA 與 host retire 證據。
 
 ## 已定的決策
 
@@ -278,7 +278,7 @@ scripts/trading-target check
 
 ## 接續
 
-- S2 上線使用 WAN-946 修正後的 onboarding 文件與 env example。Step 1 核對路徑，Step 5c 驗證 binary 後才進入 Step 6。
-- 現況：S1 已於 `feat/WAN-928-popdex-multi` 實作並完成 Review R1／R2 全部接受項修正與 commit（含 probe、setup-linux、env example、target inventory、recording rules、Grafana 分項面板、回歸測試與 `docs/trading01-popdex-multi-accounts-onboarding.md`）。非 Docker 套件（`test-probe.sh`、`test-probe-safety.sh`、`test-probe-equivalence.sh` 69/69、`test-linux-setup.sh`、`test-linux-env-examples.sh`、`test-trading-target.sh` 非 promtool 段、`test-central-config.sh` 非 promtool 段、`bash -n`、`shellcheck -x`、`jq empty`、`scripts/trading-target check`）全數通過；Docker／promtool 檢查（`promtool test rules`、`test-central-config.sh` promtool 段、`test-dashboard-semantics.sh`、`test-trading-target.sh` derived promtool 子檢查）因本機無 Docker 標記為 PENDING。
-- S3 repo 步驟完成，待 review 與 merge。之後由 operator 先執行 `central-deploy`，再到 Trading01 執行 `popdex-btc` 的 host retire。
+- S2 切換的驗收依據見[上線手冊](../trading01-popdex-multi-accounts-onboarding.md)。
+- S1 已合併（`589d4ae`）。原始交付內容與當時驗證範圍見[工作記錄](../work-log.md)。
+- S3 repo 步驟已隨 `a9a2cd1` 合併。11-27 的[工作記錄](../work-log.md)記載新 lane 運作穩定，已決定不回退。中央與主機退場仍需各自核對執行紀錄；順序為 operator 先執行 `central-deploy`，再到 Trading01 執行 `popdex-btc` 的 host retire。
 - 即時狀態：有 manager 時看 `hm.py goals popdex-multi-accounts`；沒有 manager 時看各步驟的勾選與 `狀態:` 行，以及標頭的 Linear 卡 WAN-928。

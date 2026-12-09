@@ -1,5 +1,7 @@
 # Trading01 Multi-Strategy Monitoring Implementation Plan
 
+> **Historical design and implementation record.** See the [Trading dashboards](../../../../grafana/dashboards/Trading/) and [operator guide](../../../../agents/alloy/trading/README.md) for the current implementation.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use executing-plans to implement this plan task by task.
 
 **Goal:** Onboard Trading01's Lighter strategy into SkyEye and add reusable multi-strategy monitoring without disrupting its existing ZenIncome telemetry or trading process.

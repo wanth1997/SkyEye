@@ -2,7 +2,7 @@
 
 - Linear: WAN-427
 - Request: grafana-upgrade-20261119
-- 狀態: 草稿（2026-11-19），等 PLAN_APPROVED
+- 狀態: S1 已合併；中央 S2 依現場版本與升級驗收紀錄判讀
 
 ## 目標
 
@@ -180,11 +180,11 @@ Rollback（runbook 的「退回 11.2.0」）：
 ### 文件
 
 - `docs/project-brief.md` 技術棧那行：Grafana 11.2 → 12.4。
-- `monitoring-plan-v2.md:346` 歷史範例裡的 `grafana/grafana:latest`：照該處已有的「已被取代」註記方式，加一行「現行 pin 見 `docker-compose.yml`」。
+- [原始平台計畫](../archive/monitoring-plan-v2.md) 歷史範例裡的 `grafana/grafana:latest`：照該處已有的「已被取代」註記方式，加一行「現行 pin 見 `docker-compose.yml`」。
 - `docs/grafana-conventions.md:78`、`docs/operations.md:621`：依 12.4.15 的實際 Export 流程更新，並註明 export 出來的 JSON 是 schemaVersion 42。
 - `tests/trading/test-central-deploy.sh:636` 的註解「pinned Grafana 11.2.0 was seen to rewrite or keep」：新測試在 12.4.15 驗過 refresh 的處理方式後改成 12.4.15。如果行為不一樣，就同時修 `central-deploy` 的 `check_refresh`，並跑這支測試。
 - `runbooks/alertmanager-upgrade.md:114` 提到「Grafana 11.2 的 datasource health 一律回 Plugin unavailable」：依 12.4.15 的實測決定是否補一句。
-- `docs/trading-monitoring-development-plan.md` 與 `docs/superpowers/plans/*` 是歷史計畫，不改。
+- `docs/archive/trading-monitoring-development-plan.md` 與 `docs/archive/superpowers/plans/` 是歷史計畫，不改。
 
 ### 新測試：`tests/grafana/test-provisioning.sh`
 
@@ -209,7 +209,7 @@ Rollback（runbook 的「退回 11.2.0」）：
 
 - [x] S1 `SKYEYE-GRAFANA-UPGRADE-20261119` WAN-427 — Grafana 12.4.15 pin、provisioning 測試、升級 runbook 與文件
   files: docker-compose.yml, grafana/provisioning/alerting/.gitkeep, grafana/provisioning/plugins/.gitkeep, scripts/central-deploy, tests/grafana/test-provisioning.sh, tests/trading/test-central-deploy.sh, runbooks/grafana-upgrade.md, runbooks/README.md, runbooks/alertmanager-upgrade.md, docs/project-brief.md, docs/grafana-conventions.md, docs/operations.md, monitoring-plan-v2.md, docs/plans/grafana-upgrade.md
-  狀態: 已完成，待 review 與 publish
+  狀態: 已合併（`8f6d2cd`）
 
 - [ ] S2 `SKYEYE-GRAFANA-UPGRADE-DEPLOY` WAN-427 — 依 runbooks/grafana-upgrade.md 把 Grafana 12.4.15 部署到 monitoring-prod
   after: S1 (merged)
@@ -255,6 +255,6 @@ hm.py lock -- sh -c 'tests/grafana/test-provisioning.sh && tests/grafana/test-ac
 
 ## 接續
 
-- 現況：S1 已實作並完成本機驗證（含 Playwright render、datasource 來回與 11.2.0 → 12.4.15 → tar 還原彩排，結果記於 report），尚未部署。
-- 下一步：S1 review 與 publish merge 到 `master` 後，取得使用者核准並在 Wan 於瀏覽器旁時執行 S2（依 `runbooks/grafana-upgrade.md`）。
+- S1 已隨 `8f6d2cd` 合併到 `master`，含 Playwright render、datasource 來回與 tar 還原彩排紀錄。S2 的 production 驗收需另核對。
+- S2 依[升級 runbook](../../runbooks/grafana-upgrade.md)核對中央現有版本、備份與授權時窗。
 - 即時狀態：有 manager 時看 `hm.py goals grafana-upgrade`；沒有 manager 時看各步驟的勾選與 `狀態:` 行，以及標頭的 Linear 卡 WAN-427。

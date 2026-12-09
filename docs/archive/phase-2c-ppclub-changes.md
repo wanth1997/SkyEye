@@ -1,5 +1,7 @@
 # Phase 2C — PPClub backend `/metrics` endpoint
 
+> **Historical implementation notes.** For a new service, use the [FastAPI instrumentation guide](../code-patterns/python-fastapi.md) and [Alloy setup](../../agents/alloy/README.md).
+
 Add a Prometheus `/metrics` endpoint to the PPClub FastAPI backend and let the Alloy agent scrape it.
 
 ## Why

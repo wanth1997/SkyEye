@@ -15,7 +15,7 @@ This is the self-contained, non-secret contract for production Trading hosts. Th
 | primary PNL | latest `stable=true` `real_pnl_usdt` |
 | Alloy version | a macOS version listed in `agents/alloy/alloy-versions.env` (currently 1.18.1); record exact output |
 
-The macOS host's `server_id` is `macmini-m2` since the 2026-10-31 rename (decision D14). Pre-rename data and the host cutover procedure are described in `docs/trading-serverid-cutover-macmini-m2.md`.
+The macOS host's `server_id` is `macmini-m2` since the 2026-11-01 cutover (decision D14 on 2026-10-31). Pre-rename data and the host cutover procedure are described in the [archived cutover record](archive/trading-serverid-cutover-macmini-m2.md).
 
 Paths are intentionally not fixed. A different username or repo root changes only the host deployment env, never central labels, rules or dashboard queries.
 
@@ -127,7 +127,9 @@ The installer must not start, stop, or restart the trading process. If `current.
 
 ## Rotation, revocation and retirement
 
-- Rotate a token by authorizing a new token for the two push apps, replacing only this host's `config.env`, restarting Alloy and verifying both streams before revoking the old token.
-- To retire one strategy, run `scripts/trading-target remove` (PR, merge, `scripts/central-deploy`) first so `TradingTelemetryMissing` cannot fire, then `sudo agents/alloy/trading/setup-linux.sh retire --strategy STRATEGY` on the host; see [Add or remove a Trading target](../agents/alloy/trading/README.md#add-or-remove-a-trading-target).
-- To retire a whole host, retire each strategy as above, then stop Alloy, revoke the host token and archive remaining host state.
+- **macOS:** rotate a token by authorizing a new token for the two push apps, replacing only this host's `config.env`, restarting Alloy and verifying both streams. Apply the fleet-wide revocation check below.
+- **Linux:** the [Trading log fragment](../agents/alloy/trading/config-linux.alloy.tmpl) and [shared textfile fragment](../agents/alloy/trading/config-linux-metrics.alloy.tmpl) forward to the host’s existing `loki.write.central` and `prometheus.remote_write.central`. Rotate the credential where the base Alloy configuration defines each receiver, using that host’s full existing settings. Preserve all strategy fragments and all other products’ journal and scrape mappings.
+- **Before revoking the old token on either platform**, check every host assigned that token, including non-Trading hosts. Each active consumer must show successful Access requests from its running Alloy with the replacement credential on every push application it uses, alongside fresh data from each configured source, including co-located services. Trading uses both push applications. Keep the old token valid until all consumers have either passed those checks or been confirmed retired. [Central rotation procedure](operations.md#cf-access-service-token-skyeye-agent-push)
+- To retire one strategy, run `scripts/trading-target remove` (PR, merge, `scripts/central-deploy`) first so `TradingTelemetryMissing` cannot fire, then follow the host procedure for the platform. The `sudo agents/alloy/trading/setup-linux.sh retire --strategy STRATEGY` step applies to Linux. For macOS, use the [platform note](operations.md#retiring-a-product). [Add or remove a Trading target](../agents/alloy/trading/README.md#add-or-remove-a-trading-target).
+- To retire a whole host, retire each strategy as above, then stop Alloy. Revoke its credential only when the assignment inventory and cutover evidence confirm that no other host or push application still uses it. Archive the remaining host state.
 - Never reuse the development token on production or leave the development target active after that Mac stops running Trading.
