@@ -188,7 +188,7 @@ full shadow → canary process.
 1. Repo: `scripts/trading-target remove --server SERVER_ID --strategy STRATEGY`,
    then PR and merge.
 2. Central: `scripts/central-deploy`.
-3. Host: `sudo agents/alloy/trading/setup-linux.sh retire --strategy STRATEGY`.
+3. Linux host: `sudo agents/alloy/trading/setup-linux.sh retire --strategy STRATEGY`.
    It validates `/etc/alloy` without the fragment, disables and stops only
    that probe, then moves its env, fragment, metrics file and any probe temp
    file still present (the set is taken after the probe stops) into

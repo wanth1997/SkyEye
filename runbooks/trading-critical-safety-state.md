@@ -37,7 +37,7 @@ awk '/^tnauqquant_(probe_timestamp_seconds|process_count|process_identity_ok|str
 }' "$TEXTFILE"
 ```
 
-The check below reads only local metadata. It requires the manifest to match the configured deployment and every binding field of a present marker. It also requires the raw log to be a regular file in the configured log directory, match the strategy’s exact glob and be named for this run. Confirm the installed glob identifies this strategy’s files. If the file is missing, the glob is ambiguous or the check fails, preserve the evidence and leave the log unread. [Trading raw log glob](../agents/alloy/trading/README.md#tighten-an-installed-raw-log-glob)
+The check below reads only local metadata. It checks the probe’s required v1 fields in the manifest and in any present marker, then compares the manifest with the configured deployment and the marker’s binding fields with the manifest. A missing marker is valid for this check. The probe reports on-disk config hash drift separately. Before allowing a log read, the check requires a regular file in the configured log directory with this run’s name and a match for the strategy’s exact glob. Confirm the installed glob identifies this strategy’s files. If the file is missing, the glob is ambiguous or the check fails, preserve the evidence and leave the log unread. [Trading raw log glob](../agents/alloy/trading/README.md#tighten-an-installed-raw-log-glob)
 
 ```bash
 check_run_binding() (
@@ -52,16 +52,23 @@ check_run_binding() (
   log_path=$(jq -ers --slurpfile marker "$marker" --argjson count "$count" \
     --arg strategy "$TQ_STRATEGY" --arg instance "$TQ_INSTANCE_ID" \
     --arg exe "$TQ_EXECUTABLE" --arg cfg "$TQ_CONFIG_PATH" --arg done "$TQ_DONE_MARKER" '
-    select(length == 1) | .[0] as $m |
+    def single_line: type == "string" and (contains("\n") | not);
+    def absolute_path: single_line and startswith("/");
+    select(length == 1 and (.[0] | type) == "object") | .[0] as $m |
     select($m.schema_version == 1 and $m.state == "running" and
+           all($m.run_id, $m.strategy, $m.instance_id, $m.config_sha256, $m.process_started_at; single_line) and
+           all($m.executable, $m.config_path, $m.log_path, $m.done_marker_path; absolute_path) and
            $m.strategy == $strategy and $m.instance_id == $instance and
            $m.executable == $exe and $m.config_path == $cfg and $m.done_marker_path == $done and
            ($m.pid | type == "number" and . > 0) and
            ($m.config_sha256 | test("^[0-9a-f]{64}$")) and
            ($m.run_id | test("^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")) and
-           ($m.log_path | startswith("/") and (split("/") | last) == ($m.run_id + ".raw.log")) and
+           (($m.log_path | split("/") | last) == ($m.run_id + ".raw.log")) and
            ($marker | length) == $count and
-           all($marker[]; . as $d | $d.schema_version == 1 and
+           all($marker[]; . as $d | ($d | type) == "object" and $d.schema_version == 1 and
+               all($d.reason, $d.phase, $d.completed_at; type == "string") and
+               all($d.long_btc, $d.short_btc, $d.net_btc, $d.dust_tolerance_btc; type == "number") and
+               ($d.error == null or ($d.error | type) == "string") and
                all(["run_id","instance_id","strategy","pid","config_sha256"][];
                    . as $k | $d[$k] == $m[$k]))) | $m.log_path
   ' "$TQ_RUN_MANIFEST") || return 1

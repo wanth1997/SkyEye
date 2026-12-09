@@ -472,7 +472,16 @@ sudo docker compose up -d node-exporter
 sudo docker compose ps node-exporter
 ```
 
-**`--manual-applied` does not check containers.** It reports `done` and records the commit even when `node-exporter` never started. It also accepts every recreate path in the range, including `cloudflared/config.yml`, which is why step 0 lists them. Before step 3, confirm the result for this service and complete the corresponding checks for every other affected service:
+**Step 3 applies to the entire reviewed range.** Before recording `TARGET`, verify each manual change identified in step 0, including changes to other services such as `cloudflared/config.yml`. The script can record a stopped exporter as applied. For a new exporter, check that its container is running and that its `/metrics` endpoint responds from the Compose network. Check the job and target address in the [reviewed scrape configuration](../prometheus/prometheus.yml). The sample queries below use the `monitoring-host` job introduced in `bd63d1a5`.
+
+```bash
+# 3. Validate, then reload and record
+scripts/central-deploy --dry-run --manual-applied "$TARGET"
+```
+
+Continue only after the dry run validates `TARGET`. Prometheus still has its previous configuration. When introducing a scrape job, use the existing [Prometheus lifecycle reload](../scripts/central-deploy#L949-L954) on the reviewed checkout (POST to `http://127.0.0.1:9090/-/reload`). Confirm that `prometheus_config_last_reload_successful` is 1 and that the success timestamp from Prometheus’s own `/metrics` is at least the start time of this reload. [Reload verification](#what-scriptscentral-deploy-proves)
+
+Wait for the first successful scrape from the new target after that reload. For `monitoring-host`, verify that the `up` sample below is 1 and `timestamp(up{job="monitoring-host"})` is at or after the reload, then check the host metrics. For a new `pool-status` job, apply the same first-scrape check to `up{job="pool-status"}`. Leave the applied SHA pending if a target has no fresh sample.
 
 ```bash
 q() { curl -fsS --get http://127.0.0.1:9090/api/v1/query --data-urlencode "query=$1" | jq -c '.data.result'; }
@@ -483,11 +492,9 @@ q '(1 - node_memory_MemAvailable_bytes{server_id="monitoring-prod"} / node_memor
 q 'ALERTS{server_id="monitoring-prod",alertstate="firing"}'  # []
 ```
 
-Once all service checks pass, record the same SHA:
+After all services in the reviewed range pass their acceptance checks, record the same SHA. The apply command repeats the reload for a changed Prometheus configuration and confirms it before writing the applied record. [Deploy and record](../scripts/central-deploy#L949-L970)
 
 ```bash
-# 3. Validate, then reload and record
-scripts/central-deploy --dry-run --manual-applied "$TARGET"
 scripts/central-deploy --manual-applied "$TARGET"
 ```
 
@@ -678,7 +685,7 @@ Inventory the hosts assigned to the credential being rotated. General Linux host
 - Windows: follow the Windows token rotation procedure for the affected host. [Windows onboarding](../runbooks/windows-host-onboarding.md)
 - Trading: macOS reads its host’s `config.env`. On Linux, rotate the credentials in the base Alloy configuration that defines `loki.write.central` and `prometheus.remote_write.central`. The Trading fragments forward to those receivers. Preserve every existing journal, scrape and Trading mapping. [Trading handoff](trading-new-server-handoff.md#rotation-revocation-and-retirement)
 
-Before revocation, confirm successful Access requests made by the affected host’s running Alloy with the replacement token on each push application the host uses. Trading needs this evidence on **both** applications, alongside fresh metrics and logs from Trading and the other configured sources. While both credentials are valid, fresh data alone cannot identify the token in use.
+Before revocation, account for **every host assigned the old credential**. For each host still sending data, confirm successful Access requests by its running Alloy with the replacement token on **every push application that host uses**. Match those requests to fresh data from its configured sources. Trading hosts need evidence for both metrics and logs, including co-located sources. Keep the old credential valid while any consumer still uses it or its cutover is unverified. Retiring one host releases only that host’s use of a shared token.
 
 ### Grafana admin password
 
@@ -792,7 +799,7 @@ See [`onboarding-new-product.md`](./onboarding-new-product.md). 30-minute checkl
 
 ## Retiring a product
 
-**Retiring one Trading target:** follow the [target retirement procedure](../agents/alloy/trading/README.md#add-or-remove-a-trading-target) for its `server_id` and `strategy`, then stop here. Other strategies use the same `tnauqquant` product label, rules and Trading dashboards.
+**Retiring one Trading target.** For either platform, use the [central removal steps](../agents/alloy/trading/README.md#add-or-remove-a-trading-target) for the target’s `server_id` and `strategy`. The `setup-linux.sh retire` host step applies to Linux. On macOS, use a separately approved macOS host procedure and confirm the target’s local probe has retired before marking the host work complete. The [macOS installer](../agents/alloy/trading/setup-macos.sh) has no `retire` command. If a macOS procedure has yet to be approved, keep the host step open. End the single-target procedure here. Other strategies share the `tnauqquant` product label, rules and Trading dashboards.
 
 For a product retirement, first account for its consumers across all hosts. Steps 3–5 apply only after the final consumer of the product and the affected rules and dashboards has retired.
 
