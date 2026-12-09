@@ -11,9 +11,9 @@ A specific scheduler job hasn't updated its heartbeat gauge for an hour. The job
 LinkCourt can run more than one app process: the API on `localhost:8090` and, after the scheduler split, `linkcourt-scheduler.service` on `localhost:8091` (both scraped as job `ppclub-backend`, told apart by `instance`). Only the process holding the scheduler lock runs jobs, so the alert takes the newest heartbeat per job across instances. To see which process last ran a job, query without the `max by`.
 
 - High — Telegram (loud).
-- Usually affects ONE job; if ALL 4 PPClub scheduled jobs go silent, the scheduler itself (not a single job) is dead.
+- Compare jobs across both instances. Multiple stale heartbeats point to a scheduler-wide issue. A job whose series disappears entirely drops out of this expression.
 
-## PPClub scheduled jobs today
+## PPClub job examples
 
 | exported_job | What it does |
 |---|---|
@@ -27,7 +27,7 @@ LinkCourt can run more than one app process: the API on `localhost:8090` and, af
 1. The specific job raised an uncaught exception — `ppc_unhandled_exception_total` should show a spike around when the heartbeat stopped.
 2. APScheduler / thread pool jammed — one long-running job holding the executor.
 3. DB lock contention preventing scheduler writes.
-4. `ppclub-backend.service` restarted and scheduler didn't re-register (check `systemctl status`).
+4. The process holding the scheduler lock restarted and the job did not re-register.
 5. Hengfu / external dep timeout causing `auto_power_courts` to hang indefinitely (no timeout set).
 
 ## Immediate actions
@@ -36,7 +36,7 @@ From central Grafana:
 
 ```
 # Which job(s) are stale?
-time() - ppc_scheduled_job_last_run_timestamp{product="ppclub"}
+time() - max by (product, server_id, exported_job) (ppc_scheduled_job_last_run_timestamp{product="ppclub"})
 # (sort descending — anything > 3600 is the subject of the alert)
 
 # Did unhandled exceptions spike around the same time?
@@ -49,41 +49,23 @@ sum by (api, result) (rate(ppc_external_api_duration_seconds_count{product="ppcl
 In central Loki:
 
 ```
-{product="ppclub", unit="ppclub-backend.service"} |~ "scheduler|job"   # last 1h
+{product="ppclub",job="journald"} |~ "scheduler|job"   # last 1h
 {product="ppclub"} |= "Traceback" |~ "reconcile|cancel_expired|auto_power"
 ```
 
-On PPClub EC2:
+On PROD02, inspect the scheduler and API processes before selecting the unit to recover:
 
 ```bash
-# Is the backend even up
-systemctl status ppclub-backend.service
-
-# Scheduler-related log
-sudo journalctl -u ppclub-backend.service --since="1h ago" | grep -iE 'scheduler|apscheduler|\\[job\\]' | tail -30
-
-# Is something stuck? Show uvicorn worker activity
-ps auxf | grep uvicorn
-# Then py-spy top on the worker for 10s, look for the stuck frame
+systemctl status linkcourt-scheduler.service linkcourt.service
+sudo journalctl -u linkcourt-scheduler.service -u linkcourt.service --since='1 hour ago' --no-pager
 ```
 
-## Stop-the-bleeding
-
-```bash
-# If a single job is genuinely jammed and others are fine
-# → backend restart will re-register all jobs
-sudo systemctl restart ppclub-backend.service
-sleep 5
-systemctl is-active ppclub-backend.service
-
-# Verify scheduler re-kicked
-# (in Grafana, should see the heartbeat age of all 4 jobs reset to ~seconds within 30 s)
-```
+Use the job’s last heartbeat and the journal to identify its lock holder. If a restart is needed, follow the service’s recovery procedure and watch for the next scheduled execution.
 
 ## Verify recovery
 
 ```
-time() - ppc_scheduled_job_last_run_timestamp{product="ppclub"} < 300   # everyone fresh within 5 min
+time() - max by (product, server_id, exported_job) (ppc_scheduled_job_last_run_timestamp{product="ppclub"}) <= 3600   # the affected job has resumed and is inside the rule threshold
 ```
 
 ## Post-incident

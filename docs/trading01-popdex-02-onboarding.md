@@ -8,7 +8,7 @@
 > - 硬性限制、staging、central-deploy 的判讀與 R5 沿用 [Trading01 PopDEX rollout](trading01-popdex-rollout.md)，下面用「rollout 文件」稱呼它。
 > - 這次**不**升級 Alloy、**不**更新共用 probe、**不**動其他 strategy 的 probe。任何一項變成必要時都是 STOP。
 >
-> **狀態：** SkyEye 這一側尚未執行。lane 那一側已安裝（見下方 producer 回報）。
+> **狀態：** 本手冊記錄最初上線的前提與驗收順序。repo 已收錄此 target；主機現況以 instance env、probe 與中央時間戳驗收。原始 producer 回報見下方。
 
 ## Lane 事實與待核對的值
 

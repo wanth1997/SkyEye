@@ -11,7 +11,7 @@ SkyEye 是 wanbrain 各產品共用的自架監控平台。它集中接收遠端
 - Windows 主機用 `agents/alloy/windows/` 的 PowerShell 安裝器，每台有自己專屬的 Access token（檔案在 `C:\ProgramData\SkyEye\secrets\`），series 是 `job="integrations/windows"`。流程見 `runbooks/windows-host-onboarding.md`。
 - Prometheus rules 位於 `prometheus/rules/`；Loki ruler 目前使用單一 tenant directory `/loki/rules/fake/`。
 - Grafana dashboard 由 `grafana/dashboards/` 的 JSON provisioning，datasource UID 固定為 `prometheus`、`loki`、`alertmanager`。
-- High alerts 目前實際只送 Telegram。已決定補 email，`email-high` 休眠路由已 merge，但它只收 `notification_mode="page"`，目前沒有這種告警，`alertmanager.yml` 的 SMTP 也還是 `example.invalid` placeholder，所以不會寄信。啟用流程見 `runbooks/trading-alert-promotion.md`。外部死人開關 `SkyEyeWatchdog` 另走獨立 `deadman-external` webhook（`runbooks/skyeye-watchdog.md`）。
+- 一般 High 告警送 Telegram。帶有 `notification_mode="shadow"` 的告警會進入 `shadow-null`。已決定補 email，`email-high` 休眠路由已 merge，但它只收 `notification_mode="page"`，目前沒有這種告警，`alertmanager.yml` 的 SMTP 也還是 `example.invalid` placeholder，所以不會寄信。啟用流程見 `runbooks/trading-alert-promotion.md`。外部死人開關 `SkyEyeWatchdog` 另走獨立 `deadman-external` webhook（`runbooks/skyeye-watchdog.md`）。
 - 新告警必須先用 shadow routing 驗證，不能未經 canary 直接 paging。
 
 ## 驗證命令
@@ -61,13 +61,14 @@ find grafana/dashboards -name '*.json' -exec jq empty {} +
 
 ## 相關文件
 
+- [文件索引](docs/README.md) — 全部文件、操作手冊與封存計畫
 - `docs/project-brief.md` — 專案全貌與目前狀態
 - `docs/operations.md` — 日常維運、`central-deploy`、備份還原與憑證輪替
 - `runbooks/README.md` — 各告警處理與升級／上線 runbooks 索引
 - `docs/work-log.md` — 工作記錄（最新在最上方）
-- `monitoring-plan-v2.md` — 現有平台架構與歷史決策
+- [平台設計（封存）](docs/archive/monitoring-plan-v2.md) — 初版平台設計與歷史決策
 - `docs/onboarding-new-product.md` — 一般產品 onboarding 流程
 - `runbooks/windows-host-onboarding.md` — Windows 主機上線、rollback 與告警處理
 - `docs/grafana-conventions.md` — dashboard 命名與 provisioning 規則
-- `docs/trading-monitoring-development-plan.md` — Trading monitoring 設計、跨 server contract 與開發計畫
+- [Trading 建置計畫（封存）](docs/archive/trading-monitoring-development-plan.md) — 原始 Trading monitoring 設計與開發計畫；現行操作見 [Trading 安裝手冊](agents/alloy/trading/README.md)
 - `docs/trading-runtime-contract-agent-spec.md` — 可直接交給 tnauqquant agent 的 runtime contract 規格

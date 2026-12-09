@@ -4,27 +4,27 @@ Used by `TradingProcessDown`, `TradingDuplicateProcess` and `TradingUnexpectedPr
 
 ## Symptoms
 
-- **Down:** a run is expected, but no exact `quant -config <configured-path>` process exists for 2 minutes.
-- **Duplicate:** more than one exact process exists. Treat this as the highest process-level risk.
-- **Unexpected:** a process exists after the run is disabled or safely completed.
+| Rule | Expression to investigate | Duration |
+|---|---|---|
+| `TradingProcessDown` | The run is expected and the exact process count is zero. The rule excludes a target explicitly reporting invalid binding. | 2 minutes |
+| `TradingDuplicateProcess` | The exact process count exceeds one. | 30 seconds |
+| `TradingUnexpectedProcess` | The run is not expected and a process exists. A critical terminal marker suppresses this condition. | 2 minutes |
 
-All Trading alerts remain `notification_mode=shadow` until the owner promotes the production target.
+All three are High shadow rules. Match the production `server_id` and `strategy` from the alert to the [inventory](../prometheus/rules/trading-targets.yml). [Rule definitions](../prometheus/rules/trading.yml)
 
 ## Immediate actions
 
 Do not auto-restart, kill, archive run state or launch another process. First identify the run and confirm real exchange exposure.
 
-On the Trading Mac:
+On the affected host, use the strategy’s configured manifest and marker paths. With the host’s `TQ_*` paths available locally, inspect the binding and process count:
 
 ```bash
-cd "$TQ_REPO_ROOT"
 ps ax -o pid=,lstart=,command= | grep '[q]uant'
-jq . "run-state/$TQ_STRATEGY/current.json"
-if [ -f "run-state/$TQ_STRATEGY/current.done.json" ]; then
-  jq . "run-state/$TQ_STRATEGY/current.done.json"
-fi
-sed -n '1,240p' "$(brew --prefix)/var/lib/alloy/trading-textfile/tnauqquant.prom"
 ```
+
+Run the [local binding check](trading-critical-safety-state.md#local-binding-check) with that strategy’s instance settings. It compares `run_id`, `instance_id`, `strategy`, PID and the launch config hash of a present marker, plus the expected executable, config and log paths. It reports whether the marker is absent. For a live PID compare its start time and command with the manifest before attributing any activity to it.
+
+For Linux, inspect `skyeye-trading-probe@STRATEGY.service` and that instance’s `tnauqquant-STRATEGY.prom`. On macOS use the configured textfile directory and `tnauqquant.prom`. [Platform-specific probe checks](trading-telemetry-missing.md#immediate-actions)
 
 Verify the manifest PID, executable, config hash, log path and current process all describe the same run. For duplicate processes, determine which PID owns each exchange action before deciding which process may be stopped.
 
@@ -32,10 +32,12 @@ For a safe marker (`max_cycles_complete` or `reduce_only_complete`), verify the 
 
 ## Central verification
 
+In Explore, substitute both alert labels for `SERVER` and `STRATEGY`.
+
 ```promql
-tnauqquant_process_count{product="tnauqquant",server_id="macmini-m2"}
-tnauqquant_run_expected{product="tnauqquant",server_id="macmini-m2"}
-tnauqquant_done_marker{product="tnauqquant",server_id="macmini-m2"}
+trading_strategy_process_count{product="tnauqquant",environment="production",server_id="SERVER",strategy="STRATEGY"}
+trading_strategy_run_expected{product="tnauqquant",environment="production",server_id="SERVER",strategy="STRATEGY"}
+trading_strategy_done_marker{product="tnauqquant",environment="production",server_id="SERVER",strategy="STRATEGY"}
 ```
 
 Recovery is proven only when the process count and current runtime contract agree. Process count `0` is correct after a verified safe completion; process count `1` is correct while running.

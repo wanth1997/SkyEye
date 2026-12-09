@@ -8,7 +8,7 @@
 > - `tests/trading/test-central-deploy.sh` 演練 R5 的兩個 `git restore` 與之後的部署。
 > - `tests/alloy/test-upgrade-linux.sh` 覆蓋 `upgrade-linux.sh`，包括 R2-CRITICAL 讀取的 record 路徑。
 >
-> 本程序以 2026-11-14 的 Trading01 配置為前提。Mainnet 移出 inventory 後，請勿重跑其中依賴 Mainnet probe 的步驟。現行 target 名單請用 `scripts/trading-target list` 查詢。
+> **歷史程序。** 本文保留 2026-11-14 的安裝、驗收與回復演練。Mainnet 於 `2e2817f` 退役，舊 PopDEX BTC 於 `65b15ea` 自 Git inventory 移除。原路徑供上述測試擷取指令。值班請用 `scripts/trading-target list` 查現行 target，依 [Trading 安裝手冊](../agents/alloy/trading/README.md#add-or-remove-a-trading-target)處理。
 
 ## 這次會改什麼
 
@@ -733,7 +733,7 @@ scripts/central-deploy --expect "$MERGE" 2>&1 | tee "$CUT/central-deploy.log"; e
 - **`rc=0` 且最後一行是 `central-deploy: done; applied <12 碼 SHA>`**：成功，跑部署後檢查。
 - **在 `Checkout fast-forwarded` 之前失敗**：中央沒有變更。STOP Phase 5，處理方式同 dry run 的其他拒絕。
 - **在 `Checkout fast-forwarded` 之後失敗**（`Prometheus rejected the reload`、`did not confirm this reload`）：不要重啟 Prometheus，也不要照提示 `git reset --hard`。執行 [R5](#r5--中央-inventory-退回)。
-- **訊息含 `is published but not loaded`**：Prometheus 已套用，Loki 或 Grafana 未確認載入。不 rollback，也不 `git reset --hard`。排除訊息指出的原因後重跑上面那一行直到 `rc=0`。訊息同時含 `if that is a UI edit` 時，依 [server_id cutover 文件 Step 4](trading-serverid-cutover-macmini-m2.md#step-4--部署中央-rulesmonitoring-prod) 的同名項目處理。
+- **訊息含 `is published but not loaded`**：Prometheus 已套用，Loki 或 Grafana 未確認載入。不 rollback，也不 `git reset --hard`。排除訊息指出的原因後重跑上面那一行直到 `rc=0`。訊息同時含 `if that is a UI edit` 時，依 [server_id cutover 文件 Step 4](archive/trading-serverid-cutover-macmini-m2.md#step-4--部署中央-rulesmonitoring-prod) 的同名項目處理。
 
 部署後檢查：
 

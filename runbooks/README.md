@@ -1,15 +1,15 @@
 # SkyEye runbooks
 
-Each file here matches one Prometheus alert rule. The rule's `runbook_url` annotation points here; when the alert fires, the Telegram message links straight to the file.
+Prometheus and Loki rules can share a runbook. The table lists every rule with a `runbook_url` in this repository. High and Medium Telegram templates include the link when it is common to the alert group. Shadow alerts remain available for investigation in the rule engine.
 
 ## Style
 
 - **Symptoms first, causes second, commands third.** In a 3 AM page, you're scrolling, not reading.
 - **Copy-paste blocks** — every `bash` / `promql` / `logql` block should run as-is without edits except the obvious `$PRODUCT` placeholder.
 - **No prose essays.** A runbook that takes 10 minutes to skim is worse than no runbook. Keep under 200 lines.
-- **Link to data**, don't repeat it. The plan lives in `monitoring-plan-v2.md`; architecture diagrams in `docs/`. Runbooks are the emergency kit, not the manual.
+- **Link to data**, don't repeat it. Use the [project brief](../docs/project-brief.md) for architecture and the [documentation index](../docs/README.md) for operator procedures. Runbooks are the emergency kit, not the manual.
 
-## Inventory (2026-08-01)
+## Alert lookup
 
 | Rule | Runbook | Severity |
 |---|---|---|
@@ -30,8 +30,16 @@ Each file here matches one Prometheus alert rule. The rule's `runbook_url` annot
 | `WindowsHostStale` / `WindowsDiskLow` / `WindowsDiskCritical` / `WindowsClockSkew` / `AlloyAgentPushFailing` | [windows-host-onboarding.md](./windows-host-onboarding.md#7-告警處理) | Medium / Medium / High / Medium / Medium (all shadow) |
 | `PoolHostOffline` / `PoolHostStatusMissing` / `PoolStatusUnreadable` / `PoolStatusExporterDown` | [runner-pool-offline.md](./runner-pool-offline.md) | High / High / Medium / Medium |
 | `PoolHostUnreadable` / `PoolHostHeld` / `PoolHostPausedLong` / `PoolGuardMemoryLow` / `PoolQueueStuck` / `PoolCacheTokenHits` / `PoolHostBriefOffline` | [runner-pool-offline.md](./runner-pool-offline.md) | Medium / Medium / Low / Medium / Medium / Medium / Medium (shadow) |
+| `TradingDuplicateProcess` / `TradingUnexpectedProcess` / `TradingProcessDown` | [Trading process identity](trading-process-down.md) | High (shadow) |
+| `TradingCriticalSafetyState` / `TradingRiskStopped` / `TradingRunBindingInvalid` / `TradingSidecarUnavailable` | [Trading safety and binding](trading-critical-safety-state.md) | High (shadow) |
+| `TradingRuntimeContractMissing` | [Runtime contract missing](trading-critical-safety-state.md#runtime-contract-missing) | High (shadow) |
+| `TradingExecutionIncident` (Loki) | [Execution incident](trading-critical-safety-state.md#execution-confirmation-incident) | High (shadow) |
+| `TradingCriticalLogEvent` / `TradingCriticalWarnEvent` (Loki) | [Critical log events](trading-critical-safety-state.md) | High (shadow) |
+| `TradingTelemetryMissing` | [Trading telemetry](trading-telemetry-missing.md) | High (shadow) |
+| `TradingSourceClockAhead` | [Source clock ahead](trading-telemetry-missing.md#source-clock-ahead) | High (shadow) |
+| `TradingPnlHistoryUnavailable` | [PnL history unavailable](trading-telemetry-missing.md#pnl-history-unavailable) | Medium (shadow) |
 
-Add a row + a runbook here every time you add a rule with `severity: High` or `Medium`.
+Update this table when adding or changing a rule’s runbook annotation. Other firing rules can be looked up in the [Prometheus](../prometheus/rules/) or [Loki](../loki/rules/fake/) rule files.
 
 ## Procedures
 

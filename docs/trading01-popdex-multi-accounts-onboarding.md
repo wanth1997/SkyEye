@@ -7,7 +7,7 @@
 > - 通用的 add／remove 與共用 probe 更新規則見 [agents/alloy/trading/README.md](../agents/alloy/trading/README.md)。
 > - 硬性限制、staging 與 central-deploy 判讀沿用 [Trading01 PopDEX rollout](trading01-popdex-rollout.md)（以下稱「rollout 文件」）；本次 Rollback 見文末專屬章節（**不得**套用舊 rollout 的 R5）。
 > - **本次變更修改了共用 `probe.sh`**，因此 Step 2 必須先暫停並停用 Trading01 上所有既有 `skyeye-trading-probe@*` timer／service，才能讓 `setup-linux.sh add` 更新共用 `probe.sh` 並安裝新 lane。本次**不**升級 Alloy、**不**動其他 lane 的設定檔內容。
-> - **狀態：** repo 已就緒，尚未在 Trading01 或 monitoring-prod 執行；等待 tnauqquant manager 通知切換時窗後再派 operator 執行。
+> - **適用時點：** 以下切換與回退命令是 WAN-928 的分階段程序。11-27 [工作記錄](work-log.md) 記載新 lane 已穩定運作，已決定不回退；`65b15ea` 已移除舊 target。Stage 2 的中央套用與 host retire 請先核對現場紀錄。已安裝策略的例行 executor 增減見 [Trading 安裝手冊](../agents/alloy/trading/README.md#add-or-remove-an-account-executor)。
 
 ## Lane 事實與待核對的值
 
@@ -597,6 +597,8 @@ grep -E '^tnauqquant_(current_run_info|process_count|run_expected|risk_stopped|d
 - 退場後 `popdex-btc` 不再出現在 `Trading · 策略總覽` 與 `$strategy` 預設下拉清單（總覽表只留新的合併 BTC 策略 `popdex-multi-accounts`）；歷史資料在 retention 期內仍可於 Grafana Explore 以 `strategy="popdex-btc"` 查詢，或直接開 `/d/trading-strategy-detail/trading-strategy-detail?var-server_id=trading01&var-strategy=popdex-btc` 搭配舊時間區間檢視。
 
 ## Rollback
+
+> 以下是原切換時窗的回復條件。11-27 已決定不回退到舊 lane；執行任何後續處置前，請核對目前 inventory 與該次變更授權。
 
 ### Host：共用 `probe.sh` 更新失敗或既有 lane 異常（Trading01）
 

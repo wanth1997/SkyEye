@@ -1,5 +1,7 @@
 # Phase 2D — PPClub business counters
 
+> **Historical implementation notes.** For current payment and scheduler alert expressions, see the [business](../../prometheus/rules/business.yml) and [deadman](../../prometheus/rules/deadman.yml) rules.
+
 Adds domain-level metrics on top of Phase 2C's HTTP-level instrumentation:
 payment / refund / signup / external API / scheduler / unhandled exception.
 

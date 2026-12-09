@@ -32,33 +32,23 @@ The rule now reflects **reality of all 6 confirm paths** in PPClub:
 3. `services/refund.try_resurrect_*` — booking, signup (2 paths)
 4. `payments.pay-credit` — 儲值金 endpoint
 
-If user reports successful payment but alert fires anyway, **first** verify metric matches DB:
-
-```bash
-# DB: how many bookings actually confirmed in last 6h?
-ssh ubuntu@ppclub.tw "cd /home/ubuntu/PPClub/backend && \
-  sqlite3 ppc.db \"SELECT payment_method, COUNT(*) FROM bookings \
-  WHERE confirmed_at >= datetime('now', '-6 hours') GROUP BY payment_method;\""
-```
+If customers report successful payments during the alert window, compare the gateway’s confirmation totals and the application’s read-only reconciliation records with the counter over the same six hours. Group by payment method and include the confirmation paths above. Keep order identifiers in the payment system.
 
 ```promql
-# Prometheus: how many counts in same window?
-sum by (method) (increase(ppc_payment_success_total[6h]))
+sum by (method) (increase(ppc_payment_success_total{product="ppclub"}[6h]))
 ```
 
-If DB > Prom, **the metric instrumentation has another gap** — find the missing
-confirm site and add `payment_success.labels(method=...).inc()`.
+A mismatch across equivalent confirmation paths warrants checking the application’s instrumentation.
 
 ## Likely causes (real failure scenarios)
 
 1. **NewebPay HashKey rotated** — signature verification fails on every notify;
    Check `ppc_unhandled_exception_total{path=~".*notify.*"}` rate
-2. **NewebPay API itself is down/degraded** — check `ppc_external_api_duration_seconds{api="newebpay"}` error rate
+2. **NewebPay API itself is down/degraded** — check `ppc_external_api_duration_seconds_count{api="newebpay"}` error rate
 3. **`/api/v2/payments/notify` handler throwing** before `payment_success.inc()` —
-   check journalctl for tracebacks at line ~615
-4. **Reconciler also failing** — `ppc_scheduled_job_last_run_timestamp{job="reconcile_pending_payments"}` stale
-5. **DB write contention** on `mark_paid` path (SQLite WAL lock, especially during
-   schema migrations)
+   check the LinkCourt journal for the failing handler
+4. **Reconciler also failing** — `ppc_scheduled_job_last_run_timestamp{exported_job="reconcile_pending_payments"}` stale
+5. **Database write contention** on the payment confirmation path
 
 ## Immediate actions
 
@@ -80,7 +70,7 @@ sum(rate(ppc_external_api_duration_seconds_count{product="ppclub",api="newebpay"
 sum by (path) (rate(ppc_unhandled_exception_total{product="ppclub",path=~".*notify.*"}[15m]))
 
 # Reconciler heartbeat (should be < 60s old)
-time() - ppc_scheduled_job_last_run_timestamp{job=~"reconcile_pending_payments"}
+time() - max by (server_id, exported_job) (ppc_scheduled_job_last_run_timestamp{product="ppclub",exported_job="reconcile_pending_payments"})
 ```
 
 From central Loki Explore:
@@ -91,31 +81,35 @@ From central Loki Explore:
 {product="ppclub"} |= "[reconcile]"                 # see if reconciler is salvaging
 ```
 
-SSH to PPClub EC2:
+On PROD02, compare API and scheduler logs:
 
 ```bash
-# Test NewebPay API directly
-curl -m 10 -sI https://core.newebpay.com/API/QueryTradeInfo
-
-# Is the callback endpoint reachable externally
-curl -m 5 -si https://ppclub.tw/api/v2/payments/notify -X POST -d ''
-# Should return 400 or {"status":"error"} — a 5xx or timeout is the problem
-
 # Tail backend log for both notify AND reconciler events
-sudo journalctl -u ppclub-backend.service -f | grep -iE "notify|reconcile_confirm|resurrect"
+sudo journalctl -u linkcourt.service -u linkcourt-scheduler.service -f | grep -iE "notify|reconcile_confirm|resurrect"
 ```
 
 ## Verify recovery
+
+Use the rule’s six-hour ratio for recovery. Its inputs cover every matching counter series. The `product="ppclub"` label is attached to the alert after evaluation. During the rule’s hours and with the minimum create count met, this comparison confirms the ratio recovered. Check the firing state of `PaymentSuccessRateLow` as well: leaving the hours or dropping below the traffic floor can clear the alert without a ratio recovery. [Business rule](../prometheus/rules/business.yml)
+
+```promql
+sum(increase(ppc_payment_success_total[6h]))
+/
+sum(increase(ppc_payment_created_total{status="ok"}[6h]))
+>= 0.3
+```
+
+Use the following product-filtered views to diagnose PPClub traffic:
 
 ```
 # Per-method success in last 15 min
 sum by (method) (increase(ppc_payment_success_total{product="ppclub"}[15m])) > 0
 
-# Overall success rate back above 30%
-sum(increase(ppc_payment_success_total{product="ppclub"}[1h]))
+# PPClub-labeled counters only
+sum(increase(ppc_payment_success_total{product="ppclub"}[6h]))
 /
-sum(increase(ppc_payment_created_total{product="ppclub",status="ok"}[1h]))
-> 0.5
+sum(increase(ppc_payment_created_total{product="ppclub",status="ok"}[6h]))
+>= 0.3
 ```
 
 ## Post-incident

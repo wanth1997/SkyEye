@@ -1,6 +1,6 @@
 # `SkyEyeWatchdog` — 外部 dead man's switch
 
-這條告警永遠在 firing，Alertmanager 會把它當成 ping 送到外部 heartbeat 服務。monitoring-prod 自己掛掉時，就是外部服務沒再收到 ping 而通知 Wan。告警不是從中央發出的，這裡沒有 Telegram 訊息可以點。
+TSDB head 最近兩分鐘有更新時，此規則會 firing。Alertmanager 用它向外部 heartbeat 服務送 ping；啟用並驗收外部 check 後，中央中斷由該服務通知。2026-12-02 的[工作記錄](../docs/work-log.md)記載當時尚未放置 webhook URL。
 
 ## 運作方式
 

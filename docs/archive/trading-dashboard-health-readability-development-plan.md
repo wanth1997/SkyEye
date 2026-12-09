@@ -1,5 +1,7 @@
 # Trading Dashboard Health and Readability Development Plan
 
+> **Historical implementation plan.** The [provisioned dashboards](../../grafana/dashboards/Trading/) and [Trading alert rules](../../prometheus/rules/trading.yml) define the current views and signals.
+
 > **Task ID:** `skyeye-trading-dashboard-health-readability-20260828`
 >
 > **Status:** Final after owner resolution of plan-review round 2

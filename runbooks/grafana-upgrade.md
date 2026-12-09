@@ -4,7 +4,7 @@
 
 ## 會變的地方（2026-11-19 本機驗證過）
 
-- **Angular 移除與停用預裝 plugin：** 10 個 repo dashboard（331 panel）全為 React panel；`GF_PLUGINS_PREINSTALL_DISABLED=true` 停用 4 個自動下載的 Drilldown app（Explore → Metrics 不再出現，核心 Explore 不變）。
+- **Angular 移除與停用預裝 plugin：** 升級彩排時的 10 個 repo dashboard（331 panel）全為 React panel；`GF_PLUGINS_PREINSTALL_DISABLED=true` 停用 4 個自動下載的 Drilldown app（Explore → Metrics 不再出現，核心 Explore 不變）。
 - **Unified storage 搬遷：** 官方 opt-in 將 folders／dashboards 搬進同一個 `grafana.db`（mode 5）並建 `unified-search/` bleve index。**不可只降 image tag**，退回一律還原升級前備份。既有 dashboard 搬遷後在檔案改寫前，legacy `meta.provisionedExternalId` 為空，改由 v1beta1 annotation 核對（`scripts/central-deploy` 已支援）。
 - **UI、Auth 與停機：** Scenes UI、新 table／logs panel，匯出為 **Export → Export as code → Download file**（classic JSON，schemaVersion 42）。Cloudflare Access JWT 與 breakglass CLI 不變；本機閒置記憶體約 66 → 127 MiB。停機期間僅 Grafana UI 中斷，監控收集與告警照常。
 
@@ -204,7 +204,7 @@ print(f"Step 2 OK: image verified, vol={v} bytes")
 )
 ```
 
-**人工檢查（Wan，任一項失敗即 STOP 並執行 `## 退回 11.2.0`）：** (1) 新分頁開 `https://grafana.wanbrain.com`，無 Grafana 登入頁，Profile user id／Admin／star 與基準一致；(2) 逐一開 10 個 repo dashboard，無 `Panel plugin not found` 或版面錯誤，新 logs／table panel 正常；(3) Explore 分別查 `Prometheus` 與 `Loki`（含 label 選單），並看 Alerting 畫面。
+**人工檢查（Wan，任一項失敗即 STOP 並執行 `## 退回 11.2.0`）：** (1) 新分頁開 `https://grafana.wanbrain.com`，無 Grafana 登入頁，Profile user id／Admin／star 與基準一致；(2) 依步驟 1 從已審 TARGET 產生的 `repo-dashboards.tsv`，逐一開啟清單上每個 UID（含該版已有的 runner pool），無 `Panel plugin not found` 或版面錯誤，新 logs／table panel 正常；(3) Explore 分別查 `Prometheus` 與 `Loki`（含 label 選單），並看 Alerting 畫面。
 
 ## 6. 記錄部署（僅在第 5 步自動與人工檢查全部通過後執行）
 

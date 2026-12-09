@@ -12,7 +12,7 @@
 
 - Medium fires quietly (< 20%); High is audible (< 5%).
 - At < 5%, SQLite writes can start failing; Loki on the monitoring machine can fall over.
-- monitoring-prod reports host metrics only once the `node-exporter` service is deployed there (it was not as of 2026-11-06; see [the deploy order](../docs/operations.md#deploy-a-commit-that-adds-a-container)). Until then these alerts do not fire for the monitoring machine itself, so check `df -h /` there by hand.
+- On monitoring-prod, check `up{job="monitoring-host"}`. The [central Node Exporter procedure](../docs/operations.md#deploy-a-commit-that-adds-a-container) shows how to verify the root mount.
 - If `up{job="monitoring-host"}` is 0, the disk alerts stop evaluating and nothing else tells you. Check by hand then too.
 
 ## Likely causes
@@ -20,8 +20,8 @@
 1. Backend / proxy logs rotated but old files not removed (logrotate config missing)
 2. Docker image / volume bloat on the monitoring machine (`docker system df`)
    — container stdout logs are capped by `x-logging` in `docker-compose.yml` (5 × 50 MB each); a large `/var/lib/docker/containers/*/*-json.log` means that container was created before the cap or outside compose, so recreate it with `sudo docker compose up -d <service>`
-3. Prometheus volume on the monitoring machine grew past 4 GB. `--storage.tsdb.retention.size=4GB` counts loaded blocks and the head only, not `snapshots/`: every failed nightly backup leaves a snapshot there that is never cleaned up, even by later successful runs, and that retention cannot reclaim
-4. PPClub `ppc.db` SQLite grew unexpectedly (audit trail / session table)
+3. The 4 GB TSDB retention limit does not reclaim snapshot hardlinks. Inspect the bytes pinned by snapshots, including any untracked leftovers from older backups. See the [backup retention procedure](backup-failed.md#local-snapshot-pressure).
+4. Application database, journal or service logs on the affected host grew unexpectedly
 5. Core dumps in `/var/crash` or `/var/lib/systemd/coredump`
 
 ## Immediate actions
@@ -41,8 +41,8 @@ sudo docker system df 2>/dev/null
 sudo journalctl --disk-usage
 sudo journalctl --vacuum-size=500M    # keeps last 500 MB
 
-# If it's docker
-sudo docker image prune -a -f
+# If it's Docker, identify unused images and preserve pinned rollback images.
+sudo docker system df -v
 sudo docker volume ls | grep -v skyeye  # don't touch skyeye_* volumes blindly
 
 # If it's the Prometheus volume on the monitoring machine
@@ -55,11 +55,7 @@ sudo sh -c 'cd /var/lib/docker/volumes/skyeye_prometheus_data/_data && ls -la sn
 # If it's apt cache
 sudo apt-get clean
 
-# If it's PPClub SQLite
-ls -lh /home/ubuntu/PPClub/backend/ppc.db
-# It should be tens-hundreds of MB. If it's multi-GB, VACUUM may reclaim:
-sqlite3 /home/ubuntu/PPClub/backend/ppc.db 'PRAGMA wal_checkpoint(TRUNCATE); VACUUM;'
-# First arrange for zero writes — stop the service if needed.
+# For an application database, identify its storage and involve its owner.
 ```
 
 ### On monitoring-prod
@@ -81,15 +77,7 @@ sudo du -sh /var/lib/skyeye-restore 2>/dev/null
 - **Restore staging:** delete `/var/lib/skyeye-restore/<id>` only when no restore is in progress.
 - **Volumes:** never remove a `skyeye_*` volume to gain space.
 
-If space is desperately low (<1 GB remaining):
-
-```bash
-# Gain immediate runway — truncate log files in place (don't delete or logrotate gets confused)
-# On the monitoring machine, keep the backup log first: it is the only record of why a backup failed.
-sudo tail -n 200 /var/log/prometheus-backup.log > ~/prometheus-backup.log.saved 2>/dev/null || true
-sudo find /var/log -type f -name '*.log' -exec truncate -s 0 {} \;
-sudo truncate -s 0 $(sudo journalctl --disk-usage | grep -oE '/var/log/journal/[^ ]+' | head -1) 2>/dev/null || true
-```
+If space is critically low, preserve the backup and service error logs. Check `journalctl --disk-usage` and Docker usage to identify reclaimable data. Expand the volume if the remaining space cannot be recovered safely.
 
 ## Verify recovery
 
@@ -104,4 +92,4 @@ sudo truncate -s 0 $(sudo journalctl --disk-usage | grep -oE '/var/log/journal/[
 - Add logrotate if missing (`/etc/logrotate.d/<service>`)
 - If `snapshots/` was the cause, the backups were failing too: follow [backup-failed.md](./backup-failed.md)
 - On the monitoring machine, bump EBS size (`aws ec2 modify-volume`) before the next near-miss
-- Add a `HostDiskGrowthRate` Low informational alert if you find repeat offense: `deriv(node_filesystem_avail_bytes[1h]) < -500 * 1024 * 1024` (shrinking > 500 MB/hour)
+- For repeat incidents, inspect the growth rate of the affected mount with `deriv(node_filesystem_avail_bytes{mountpoint="/"}[1h])`.

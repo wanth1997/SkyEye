@@ -21,6 +21,8 @@ Linux's OOM killer activated at least once in the last 5 minutes. Something on t
 
 ## Immediate actions
 
+Use the firing `instance` and `product` as `$INSTANCE` and `$HOST_PRODUCT`. Confirm `$SERVER` from the alert’s `server_id` or from `group by (server_id) (node_vmstat_oom_kill{instance="$INSTANCE",product="$HOST_PRODUCT"})`. Investigate each matching host if the labels identify more than one. Shared hosts use a host product such as `services` while application metrics and journals carry their own products. [System rule](../prometheus/rules/system.yml)
+
 On the affected host:
 
 ```bash
@@ -34,28 +36,32 @@ free -h
 ps auxf --sort=-%mem | head -15
 ```
 
+Identify the victim’s PID, command and cgroup or unit in the kernel journal. For a surviving PID confirm the owning unit with `systemctl status "$PID"`. If the PID has exited, use the incident-time kernel and service journal before attributing the failure to an application.
+
 From central Grafana:
 
 ```
 # Pre-kill RSS trend of the backend
-process_resident_memory_bytes{product="$PRODUCT",job="ppclub-backend"}[30m]
+process_resident_memory_bytes{server_id="$SERVER"}[30m]
 
 # Host memory trend
-(1 - node_memory_MemAvailable_bytes{product="$PRODUCT"} / node_memory_MemTotal_bytes{product="$PRODUCT"}) * 100
+(1 - node_memory_MemAvailable_bytes{instance="$INSTANCE",product="$HOST_PRODUCT",server_id="$SERVER"} / node_memory_MemTotal_bytes{instance="$INSTANCE",product="$HOST_PRODUCT",server_id="$SERVER"}) * 100
 ```
 
 In central Loki:
 
 ```
-{product="$PRODUCT"} |= "MemoryError"
-{product="$PRODUCT"} |~ "killed process|out of memory"
+{server_id="$SERVER"} |= "MemoryError"
+{server_id="$SERVER"} |~ "killed process|out of memory"
 ```
 
 ## If the backend was the victim
 
+Use the following status and health checks only if the victim belonged to the LinkCourt API on PROD02. For another service, follow its own unit and health endpoint.
+
 ```bash
-sudo systemctl status ppclub-backend.service
-# systemd should have restarted it (Restart=on-failure default)
+sudo systemctl status linkcourt.service
+# LinkCourt API on PROD02
 # Verify it's back up
 curl -sf http://127.0.0.1:8090/api/health
 ```
@@ -69,13 +75,15 @@ curl -s http://127.0.0.1:9090/api/v1/status/tsdb | jq '.data.seriesCountByMetric
 # Anything in the top 10 that shouldn't be there?
 ```
 
-If a runaway metric is found, remove the rule / scrape / instrumentation adding it, reload Prom (`curl -X POST :9090/-/reload`). Do NOT restart Prom until source is gone — it'll OOM again on replay.
+If a runaway metric is found, remove the rule / scrape / instrumentation adding it, reload Prom (`curl -X POST http://127.0.0.1:9090/-/reload`). Do NOT restart Prom until source is gone — it'll OOM again on replay.
 
 ## Verify recovery
 
+Both queries should return fresh data for the affected host. An empty result leaves recovery unconfirmed.
+
 ```
-increase(node_vmstat_oom_kill[30m]) == 0   # no new OOMs in last 30 min
-node_memory_MemAvailable_bytes{product="$PRODUCT"} / node_memory_MemTotal_bytes{product="$PRODUCT"} > 0.2
+increase(node_vmstat_oom_kill{instance="$INSTANCE",product="$HOST_PRODUCT",server_id="$SERVER"}[30m]) == 0   # no new OOMs in last 30 min
+node_memory_MemAvailable_bytes{instance="$INSTANCE",product="$HOST_PRODUCT",server_id="$SERVER"} / node_memory_MemTotal_bytes{instance="$INSTANCE",product="$HOST_PRODUCT",server_id="$SERVER"} > 0.2
 ```
 
 ## Post-incident
@@ -84,8 +92,8 @@ node_memory_MemAvailable_bytes{product="$PRODUCT"} / node_memory_MemTotal_bytes{
 - If it was a legit workload (traffic spike): bump EC2 instance size.
 - If it was a leak: `pmap -x <pid>` before kill was the useful snapshot — next time enable and save.
 - If it was a Prom cardinality incident: add a recording rule / drop rule to prevent recurrence, document the offending label.
-- Add a pre-OOM Medium warning at ~90% memory so you get 15 minutes heads-up next time:
+- Review the existing Medium `HostMemoryHigh` rule (above 90% for 15 minutes):
   ```promql
   (1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes) * 100 > 90
   ```
-  (Already in `system.yml` as `HostMemoryHigh`; verify it's tuned.)
+  [System rules](../prometheus/rules/system.yml)

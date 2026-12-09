@@ -10,7 +10,9 @@ absent(up{job="integrations/unix"} == 1)   # for: 5m, severity High
 
 > No remote agent is delivering metrics — check cloudflared and the Access service token
 
-所有遠端 Alloy agent 同時停止送 metrics。中央自己的 node-exporter（`job="monitoring-host"`）不算在內。Windows 主機（`job="integrations/windows"`）也不算：它們各自用專屬的 Access token，不能代表 Linux agents 共用的那一個。通常每台主機的告警也會同時出現；這條告警指出它們的共同原因，不必逐台查。
+連續五分鐘找不到值為 1 的 `job="integrations/unix"` series。中央自己的 node-exporter（`job="monitoring-host"`）不算在內。只要還有一台 Unix 主機回報 `up=1`，這條聚合規則就不會 firing。單台無聲時，`BackendDown` 與主機資源規則也可能因輸入 series 消失而無法觸發。Windows（`integrations/windows`）與 Trading 的缺訊規則各有自己的監測範圍。[Unix 聚合規則](../prometheus/rules/stack-health.yml)、[應用規則](../prometheus/rules/app.yml)
+
+依實際納管清單逐一比對 `server_id`。[復原查詢](#verify-recovery)回傳目前仍有 `up=1` 之主機的最近原始樣本時間；隔一個 scrape interval 再查一次，確認清單中的每台都有結果且時間往前。缺列、停在舊時間或只有 `up=0` 的主機都要個別排查。
 
 ## Likely causes
 
@@ -43,7 +45,7 @@ curl -fsS 'http://127.0.0.1:9090/api/v1/query' \
 curl -fsS 'http://127.0.0.1:9090/api/v1/query' --data-urlencode 'query=up{job="integrations/windows"} == 1'
 ```
 
-- 有結果：tunnel、Access application 與 Prometheus 都正常，問題在 Linux agents 共用的 token `skyeye-agent-push`（到期、撤銷或被移出 policy）。直接看下面第二項。
+- 有結果：Windows 的寫入路徑最近可用。再看 Linux 的 Alloy journal、主機連線與共用 token，確認 401／403 或連線錯誤。
 - 沒有結果：Windows 主機也斷了（或本來就關機），照下面從 cloudflared 開始查。
 
 判讀：
@@ -52,16 +54,18 @@ curl -fsS 'http://127.0.0.1:9090/api/v1/query' --data-urlencode 'query=up{job="i
   ```bash
   sudo docker compose restart cloudflared
   ```
-- write rate 是 0、cloudflared 看起來正常：到 Cloudflare Zero Trust → Access → Service Auth，檢查 `skyeye-agent-push` 的到期日與狀態；再檢查 `SkyEye Prom push` / `SkyEye Loki push` 兩個 application 的 policy 是否還是 Service Token（見 [`cloudflared/README.md`](../cloudflared/README.md)）。換 token 要更新每台 agent 的 env，需要 Wan 核准，並照各主機的 onboarding 文件處理。
+- write rate 是 0、cloudflared 看起來正常：到 Cloudflare Zero Trust → Access → Service Auth，檢查 `skyeye-agent-push` 的到期日與狀態；再檢查 `SkyEye Prom push` / `SkyEye Loki push` 兩個 application 的 policy 是否還是 Service Token（見 [`cloudflared/README.md`](../cloudflared/README.md)）。換 token 要更新使用該憑證的主機，需要 Wan 核准，並照各主機的 onboarding 文件處理。
 - 有 write 但都是 4xx/5xx：問題在 Prometheus。看 `sudo docker compose logs --since 15m prometheus` 與 `df -h`，磁碟滿就照 [`disk-full.md`](./disk-full.md) 處理。
-- 這台主機本身也有問題（Prometheus 停寫、Alertmanager 停了）：外部 dead man's switch 會另外通知，見 [`skyeye-watchdog.md`](./skyeye-watchdog.md)。
+- 這台主機本身也有問題（Prometheus 停寫、Alertmanager 停了）：已在外部服務驗收過的 dead man's switch 會另外通知，見 [`skyeye-watchdog.md`](./skyeye-watchdog.md)。
 
 ## Verify recovery
 
 ```promql
-count(up{job="integrations/unix"} == 1)   # 回到正常的 agent 數
+max by (server_id) (timestamp(up{job="integrations/unix"}) and (up{job="integrations/unix"} == 1))
 sum(rate(loki_distributor_lines_received_total[5m])) > 0
 ```
+
+第一個查詢先從原始 `up` 取樣本時間，再保留值為 1 的 series。比較查詢結果的**數值**（Unix 秒）。在 lookback 內可以重複查到同一筆樣本，只有收到較新的成功樣本時，數值才會前進。依預期清單逐台確認樣本時間夠新，也在 Loki 按 `server_id` 檢查各應有來源的新記錄。全域寫入總量只表示至少有來源在送資料。
 
 Agent 在本機有 buffer 並會重試，恢復後幾分鐘內會補送。中斷太久時，部分資料可能遺失。
 
