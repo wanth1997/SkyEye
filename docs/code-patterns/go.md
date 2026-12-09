@@ -44,7 +44,7 @@ func startMetricsServer(addr string) {
 
 func main() {
     // ... existing initialization ...
-    startMetricsServer("127.0.0.1:9100")   // bind localhost-only for SkyEye Alloy to scrape
+    startMetricsServer("127.0.0.1:2112")   // bind localhost-only for SkyEye Alloy to scrape
     // ... existing business loop / http.ListenAndServe for your real app ...
 }
 ```
@@ -52,7 +52,7 @@ func main() {
 **Why a separate port**:
 - No conflict with your real HTTP server (if any)
 - `127.0.0.1` bind = only the local Alloy agent can scrape it; external world can't poke it
-- Port `9100` is node_exporter's default — safe convention. Pick anything above 1024.
+- The example uses port 2112. Select an unused loopback port on the host and use the same address in the Alloy scrape. Port 9100 can already belong to Node Exporter.
 
 **Why a separate mux**:
 - Keeps `/metrics` isolated from your app's routing
@@ -62,7 +62,7 @@ func main() {
 
 ```bash
 # Restart your service, then:
-curl -s http://127.0.0.1:9100/metrics | head -20
+curl -s http://127.0.0.1:2112/metrics | head -20
 ```
 
 You should see lines like `go_goroutines 42`, `go_memstats_alloc_bytes 1.234e+07`, `process_resident_memory_bytes 5.67e+07`, etc.
@@ -71,7 +71,7 @@ You should see lines like `go_goroutines 42`, `go_memstats_alloc_bytes 1.234e+07
 
 ```bash
 cd /home/ubuntu/skyeye-agent
-export APP_METRICS_TARGET=localhost:9100    # new
+export APP_METRICS_TARGET=localhost:2112    # new
 sudo -E bash agents/alloy/setup.sh
 ```
 

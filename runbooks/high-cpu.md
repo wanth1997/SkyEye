@@ -35,26 +35,26 @@ rate(process_cpu_seconds_total{product="$PRODUCT"}[5m])
 process_resident_memory_bytes{product="$PRODUCT"}
 ```
 
-SSH to the host:
+On the Linux host named by the alert, use the service journal for the process you identify. For LinkCourt on PROD02:
 
 ```bash
 # Who's eating CPU
 top -b -n 1 -c | head -20
 # Is it uvicorn workers? Scheduler? Something else entirely?
 
-# If it's the backend process, dump a py-spy top for 10 seconds
-# (only if py-spy is installed)
-pgrep -f uvicorn | head -1 | xargs -I{} sudo py-spy top --pid {} --duration 10
+# If the busy process is a Python worker and py-spy is available, set PID
+# to the identified worker and capture one stack snapshot.
+sudo py-spy dump --pid "$PID"
 
 # Scheduler stuck?
-journalctl -u ppclub-backend.service --since="15m ago" | grep -i scheduler | tail
+journalctl -u linkcourt.service --since="15m ago" | grep -i scheduler | tail
 ```
 
 ## Stop the bleeding (if critical)
 
 ```bash
 # Last-resort: restart the backend. Drops in-flight requests.
-sudo systemctl restart ppclub-backend.service
+sudo systemctl restart linkcourt.service
 # Watch: does CPU drop immediately → runaway process / tight loop
 #        does CPU stay high after restart → external driver (traffic, dependency loop)
 ```
@@ -62,7 +62,7 @@ sudo systemctl restart ppclub-backend.service
 ## Verify recovery
 
 ```
-100 - (avg by (product) (irate(node_cpu_seconds_total{mode="idle"}[5m])) * 100) < 60
+100 - (avg by (instance, product) (irate(node_cpu_seconds_total{mode="idle"}[5m])) * 100) < 60
 ```
 
 ## Post-incident

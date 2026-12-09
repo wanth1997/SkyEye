@@ -54,8 +54,8 @@ In central Loki:
 ## If the backend was the victim
 
 ```bash
-sudo systemctl status ppclub-backend.service
-# systemd should have restarted it (Restart=on-failure default)
+sudo systemctl status linkcourt.service
+# LinkCourt API on PROD02
 # Verify it's back up
 curl -sf http://127.0.0.1:8090/api/health
 ```
@@ -69,7 +69,7 @@ curl -s http://127.0.0.1:9090/api/v1/status/tsdb | jq '.data.seriesCountByMetric
 # Anything in the top 10 that shouldn't be there?
 ```
 
-If a runaway metric is found, remove the rule / scrape / instrumentation adding it, reload Prom (`curl -X POST :9090/-/reload`). Do NOT restart Prom until source is gone — it'll OOM again on replay.
+If a runaway metric is found, remove the rule / scrape / instrumentation adding it, reload Prom (`curl -X POST http://127.0.0.1:9090/-/reload`). Do NOT restart Prom until source is gone — it'll OOM again on replay.
 
 ## Verify recovery
 
@@ -84,8 +84,8 @@ node_memory_MemAvailable_bytes{product="$PRODUCT"} / node_memory_MemTotal_bytes{
 - If it was a legit workload (traffic spike): bump EC2 instance size.
 - If it was a leak: `pmap -x <pid>` before kill was the useful snapshot — next time enable and save.
 - If it was a Prom cardinality incident: add a recording rule / drop rule to prevent recurrence, document the offending label.
-- Add a pre-OOM Medium warning at ~90% memory so you get 15 minutes heads-up next time:
+- Review the existing Medium `HostMemoryHigh` rule (above 90% for 15 minutes):
   ```promql
   (1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes) * 100 > 90
   ```
-  (Already in `system.yml` as `HostMemoryHigh`; verify it's tuned.)
+  [System rules](../prometheus/rules/system.yml)

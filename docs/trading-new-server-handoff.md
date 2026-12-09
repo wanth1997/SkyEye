@@ -15,7 +15,7 @@ This is the self-contained, non-secret contract for production Trading hosts. Th
 | primary PNL | latest `stable=true` `real_pnl_usdt` |
 | Alloy version | a macOS version listed in `agents/alloy/alloy-versions.env` (currently 1.18.1); record exact output |
 
-The macOS host's `server_id` is `macmini-m2` since the 2026-10-31 rename (decision D14). Pre-rename data and the host cutover procedure are described in `docs/trading-serverid-cutover-macmini-m2.md`.
+The macOS host's `server_id` is `macmini-m2` since the 2026-11-01 cutover (decision D14 on 2026-10-31). Pre-rename data and the host cutover procedure are described in the [archived cutover record](archive/trading-serverid-cutover-macmini-m2.md).
 
 Paths are intentionally not fixed. A different username or repo root changes only the host deployment env, never central labels, rules or dashboard queries.
 

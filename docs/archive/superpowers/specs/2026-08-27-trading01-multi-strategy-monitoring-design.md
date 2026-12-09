@@ -1,5 +1,7 @@
 # Trading01 Multi-Strategy Monitoring Design
 
+> **Historical design and implementation record.** See the [Trading dashboards](../../../../grafana/dashboards/Trading/) and [operator guide](../../../../agents/alloy/trading/README.md) for the current implementation.
+
 ## Context
 
 SkyEye currently monitors one `tnauqquant` strategy (`tnauqquant-prod-1 / toobit-mexc-btc`). Its probe, Prometheus rules, Loki rules, and Grafana dashboard encode assumptions that only hold for that two-exchange deployment. Trading01 runs a different `tnauqquant` strategy (`trading01 / lighter-robinhood-btc-canary`) with one Lighter executor while an existing Alloy installation already forwards ZenIncome telemetry.

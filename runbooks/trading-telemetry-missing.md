@@ -1,6 +1,6 @@
 # Trading telemetry missing or stale
 
-Used by `TradingTelemetryMissing` when an inventory target has no probe timestamp, or its timestamp has stopped advancing for 180 seconds.
+`TradingTelemetryMissing` compares each production inventory target with its probe timestamp at each evaluation. A missing timestamp or an absolute difference of at least 180 seconds leaves the target unmatched and fires immediately (`for: 0m`). [Rule definitions](../prometheus/rules/trading.yml)
 
 ## Symptoms
 
@@ -8,7 +8,15 @@ The metric series is absent or its timestamp is frozen. Possible causes include 
 
 ## Immediate actions
 
-First confirm whether the Trading Mac itself is reachable. This alert does not prove the trading process is stopped.
+Use both the alert’s `server_id` and `strategy` to select the host and probe. Check host reachability and clock, then the monitor and Alloy.
+
+On Linux, set `STRATEGY` to the alert’s strategy slug and check the matching timer, journal and textfile:
+
+```bash
+systemctl status "skyeye-trading-probe@${STRATEGY}.timer" alloy.service
+sudo journalctl -u "skyeye-trading-probe@${STRATEGY}.service" --since='10 minutes ago'
+sudo stat "/var/lib/skyeye-trading/textfile/tnauqquant-${STRATEGY}.prom"
+```
 
 On the Trading Mac:
 
@@ -27,15 +35,17 @@ Restarting Alloy or reloading the probe launchd job is allowed after diagnosis b
 
 ## Verify recovery
 
+In Explore, substitute the alert labels for `SERVER` and `STRATEGY`.
+
 ```promql
-time() - tnauqquant_probe_timestamp_seconds{product="tnauqquant",server_id="macmini-m2"}
+abs(time() - tnauqquant_probe_timestamp_seconds{product="tnauqquant",environment="production",server_id="SERVER",strategy="STRATEGY"})
 ```
 
-The series must return within 30 seconds and remain below 30 seconds for two probe intervals. Also verify that Loki resumes without a large unexpected historical replay.
+Confirm the age falls below 180 seconds and the timestamp advances across successive probe and scrape intervals. Also verify that Loki resumes without a large unexpected historical replay.
 
 ## PnL history unavailable
 
-`TradingPnlHistoryUnavailable` is a Medium shadow alert for inventory targets marked `history_capable="true"`. It fires when the independent history builder has no valid output, or when its last successful build is older than 180 seconds. It does not imply that the trading process or the 15-second runtime probe has stopped.
+`TradingPnlHistoryUnavailable` is a Medium shadow alert for inventory targets marked `history_capable="true"`. It fires after two minutes without both a valid output and a build timestamp within 180 seconds of the central clock. It does not imply that the trading process or the 15-second runtime probe has stopped.
 
 On the Trading Mac:
 
@@ -49,14 +59,14 @@ sed -n '1,240p' "$(brew --prefix)/var/lib/alloy/trading-textfile/tnauqquant-pnl-
 Verify recovery centrally:
 
 ```promql
-time() - tnauqquant_pnl_history_build_timestamp_seconds{product="tnauqquant",server_id="macmini-m2"}
+abs(time() - tnauqquant_pnl_history_build_timestamp_seconds{product="tnauqquant",environment="production",server_id="SERVER",strategy="STRATEGY"})
 ```
 
 The age must fall below 180 seconds and `tnauqquant_pnl_history_valid` must equal `1`. Diagnose malformed or conflicting source events before restarting only the history LaunchAgent. Do not delete the private history cache or raw logs: retained per-run summaries may be the only source for rotated runs.
 
 ## Source clock ahead
 
-`TradingSourceClockAhead` means samples from this host carry times later than the central clock. Probe and Alloy share that clock, so ages look normal while the data is delayed by the skew: a frozen probe stays green for as long as the host is ahead.
+`TradingSourceClockAhead` fires after two minutes of finding probe samples in the future window from one to five minutes ahead of the central evaluation time. Probe and Alloy share that clock, so ages look normal while the data is delayed by the skew: a frozen probe stays green for as long as the host is ahead.
 
 1. Treat every freshness indicator for this host as unknown until the clock is fixed.
 2. Check time sync on the host and correct it.

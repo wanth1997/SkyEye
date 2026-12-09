@@ -10,7 +10,7 @@ absent(up{job="integrations/unix"} == 1)   # for: 5m, severity High
 
 > No remote agent is delivering metrics — check cloudflared and the Access service token
 
-所有遠端 Alloy agent 同時停止送 metrics。中央自己的 node-exporter（`job="monitoring-host"`）不算在內。Windows 主機（`job="integrations/windows"`）也不算：它們各自用專屬的 Access token，不能代表 Linux agents 共用的那一個。通常每台主機的告警也會同時出現；這條告警指出它們的共同原因，不必逐台查。
+連續五分鐘找不到值為 1 的 `job="integrations/unix"` series。中央自己的 node-exporter（`job="monitoring-host"`）不算在內。Windows 主機（`job="integrations/windows"`）也不算：它們各自用專屬的 Access token，不能代表 Linux agents 共用的那一個。通常每台主機的告警也會同時出現；這條告警指出它們的共同原因，不必逐台查。
 
 ## Likely causes
 
@@ -43,7 +43,7 @@ curl -fsS 'http://127.0.0.1:9090/api/v1/query' \
 curl -fsS 'http://127.0.0.1:9090/api/v1/query' --data-urlencode 'query=up{job="integrations/windows"} == 1'
 ```
 
-- 有結果：tunnel、Access application 與 Prometheus 都正常，問題在 Linux agents 共用的 token `skyeye-agent-push`（到期、撤銷或被移出 policy）。直接看下面第二項。
+- 有結果：Windows 的寫入路徑最近可用。再看 Linux 的 Alloy journal、主機連線與共用 token，確認 401／403 或連線錯誤。
 - 沒有結果：Windows 主機也斷了（或本來就關機），照下面從 cloudflared 開始查。
 
 判讀：
@@ -52,9 +52,9 @@ curl -fsS 'http://127.0.0.1:9090/api/v1/query' --data-urlencode 'query=up{job="i
   ```bash
   sudo docker compose restart cloudflared
   ```
-- write rate 是 0、cloudflared 看起來正常：到 Cloudflare Zero Trust → Access → Service Auth，檢查 `skyeye-agent-push` 的到期日與狀態；再檢查 `SkyEye Prom push` / `SkyEye Loki push` 兩個 application 的 policy 是否還是 Service Token（見 [`cloudflared/README.md`](../cloudflared/README.md)）。換 token 要更新每台 agent 的 env，需要 Wan 核准，並照各主機的 onboarding 文件處理。
+- write rate 是 0、cloudflared 看起來正常：到 Cloudflare Zero Trust → Access → Service Auth，檢查 `skyeye-agent-push` 的到期日與狀態；再檢查 `SkyEye Prom push` / `SkyEye Loki push` 兩個 application 的 policy 是否還是 Service Token（見 [`cloudflared/README.md`](../cloudflared/README.md)）。換 token 要更新使用該憑證的主機，需要 Wan 核准，並照各主機的 onboarding 文件處理。
 - 有 write 但都是 4xx/5xx：問題在 Prometheus。看 `sudo docker compose logs --since 15m prometheus` 與 `df -h`，磁碟滿就照 [`disk-full.md`](./disk-full.md) 處理。
-- 這台主機本身也有問題（Prometheus 停寫、Alertmanager 停了）：外部 dead man's switch 會另外通知，見 [`skyeye-watchdog.md`](./skyeye-watchdog.md)。
+- 這台主機本身也有問題（Prometheus 停寫、Alertmanager 停了）：已在外部服務驗收過的 dead man's switch 會另外通知，見 [`skyeye-watchdog.md`](./skyeye-watchdog.md)。
 
 ## Verify recovery
 

@@ -1,5 +1,7 @@
 # Trading dashboard summary and balance
 
+> **Historical design and implementation record.** See the [Trading dashboards](../../../../grafana/dashboards/Trading/) and [operator guide](../../../../agents/alloy/trading/README.md) for the current implementation.
+
 Combine the strategy detail dashboard's four execution incident counters with
 its six monitoring states. Financial cards occupy the first row, followed by one
 full-width, three-unit-high status strip. Preserve the 15-minute incident window,

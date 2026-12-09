@@ -1,6 +1,6 @@
 # tnauqquant Trading Run Contract Implementation Spec
 
-> **2026-10-29 對帳：** 這份原始建置清單不可當作目前全未完成：`agents/alloy/trading/probe.sh`、`tests/trading/`、`prometheus/rules/trading-targets.yml` 與 Trading fleet/detail dashboard 已在主分支；producer runtime contract 需對 tnauqquant 版本另核對。現行 inventory 只有 Toobit/MEXC 與 Lighter RH，Mainnet／Ourbit 已退役；Access allowlist、shadow→paging、目前部署版號仍須各自證據。
+> SkyEye 的 consumer 已有 [probe](../agents/alloy/trading/probe.sh) 與 [contract fixtures](../tests/fixtures/tnauqquant/)。本文件定義 producer 端的 manifest 與 done marker。交接時核對 tnauqquant 版本；現行監控 target 由 [inventory](../prometheus/rules/trading-targets.yml) 決定。
 
 
 > **Copy/paste handoff:** 將本文件完整貼給負責 tnauqquant 的 agent。該 agent 不需要本次對話的其他內容。
@@ -36,6 +36,8 @@ Owner 已核准修改 Trading repo，但授權範圍只包含 runtime metadata �
 - 不得改動 GoExchange dependency 或安裝新 package。
 
 ## 2. Repository and Worktree Gate
+
+Paths under `cmd/`, `internal/`, `scripts/` and `docs/` in the producer implementation checklist are relative to the tnauqquant checkout. The matching SkyEye consumer samples are in the [fixture directory](../tests/fixtures/tnauqquant/).
 
 目前 primary tnauqquant worktree 有既存未提交變更，不能直接使用。開始前執行：
 

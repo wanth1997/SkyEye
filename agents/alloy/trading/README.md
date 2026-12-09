@@ -167,12 +167,12 @@ full shadow → canary process.
    fast-forwards, reloads Prometheus and prints the live `trading_target_info`
    rows. For a changed rule or dashboard it then waits for Loki and Grafana to
    load it, up to about 150 seconds; a dashboard change needs the Grafana token
-   from [the one-time setup](../../../README.md#one-time-setup-for-scriptscentral-deploy).
+   from [the one-time setup](../../../docs/operations.md#one-time-setup-for-scriptscentral-deploy).
    Glance at the fleet dashboard once. It records the last successfully applied
    commit in `.git/skyeye-central-deploy.applied`, so if a reload or a load
    fails, re-running the same command validates, reloads and confirms the
    checkout again (also the first run on a checkout updated by `git pull`). See
-   [what it proves](../../../README.md#what-scriptscentral-deploy-proves).
+   [what it proves](../../../docs/operations.md#what-scriptscentral-deploy-proves).
    A change that needs a container recreate (such as `docker-compose.yml`) is
    refused when it differs from HEAD or from that record, so a `git pull` by
    hand cannot slip one past it. Apply it by hand (`docker compose up -d
@@ -800,7 +800,7 @@ Another server agent changes environment values only:
 
 Central labels, dashboard queries and rules must not be changed to accommodate a different filesystem path.
 
-Before installation, return the non-secret handoff report from section 4.4 of `docs/trading-monitoring-development-plan.md`. Never include Cloudflare or exchange credentials.
+Before installation, return the non-secret handoff report in the [new server handoff](../../../docs/trading-new-server-handoff.md#required-report-before-changes). Never include Cloudflare or exchange credentials.
 
 ## Troubleshooting
 

@@ -8,8 +8,8 @@ Morning check (9:00-10:00 Taipei):
 
 1. **Telegram group** — expect one silent `DailyHeartbeat` message per 24 h. If absent for 2+ days, the alert pipeline has a problem somewhere (Prom ↔ AM ↔ Telegram). Investigate even if Grafana looks fine. A dead monitoring-prod no longer depends on noticing this: once the external heartbeat check is set up it emails (later also Telegrams) Wan within about 16 minutes, see [`skyeye-watchdog.md`](../runbooks/skyeye-watchdog.md).
 2. **Grafana Overview** (https://grafana.wanbrain.com) — 30-second glance:
-   - `Active alerts (High/Medium)` = 0 — green
-   - `Products UP` == product count — nothing has fallen off
+   - `現用告警(High/Medium)` counts firing rules, including shadow alerts. Inspect the alert labels before expecting a notification.
+   - Check `離線產品數` and the product table. Compare `被監測產品數` with the expected inventory. A target whose series vanished can disappear from the offline count.
    - `24h Telegram 通知` ≥ 1 — pipeline lived through the night
 3. **Scroll Telegram group** — anything overnight you may have slept through.
 
@@ -17,7 +17,7 @@ If all three are fine, you're done. Total: under 2 minutes.
 
 ## Weekly (15 minutes, Monday)
 
-1. **Dashboard hygiene** — open `grafana/dashboards/` in git, check nothing drifted (UI edits bypass provisioning for a poll cycle; if someone touched UI and didn't export, the file gets reverted on restart).
+1. **Dashboard hygiene** — compare unexpected UI changes with the provisioned JSON. Follow the [dashboard editing procedure](grafana-conventions.md#workflow--modifying-a-provisioned-dashboard) to keep an intended change.
 2. **Review the week's alert volume** — anything that fired > 3 times probably wants tuning:
    ```
    count by (alertname) (changes(ALERTS_FOR_STATE[7d]))
@@ -30,7 +30,7 @@ If all three are fine, you're done. Total: under 2 minutes.
 1. **Alert rule review** — do we need any new rules? Any that have never fired? (Use `count_over_time(ALERTS_FOR_STATE[30d])` to find.)
 2. **Disk forecast** — in Grafana Hosts dashboard, look at 30-day disk growth trend per host.
 3. **Image pins** — verify versions in `docker-compose.yml` are current-ish. Bump quarterly, not monthly.
-4. **Backup verification** — run steps 1-3 of "Restore Prometheus TSDB from S3 snapshot" below against the newest prefix, then delete the staging directory with `sudo rm -rf /var/lib/skyeye-restore/<date>`. Step 3 can take hours, so leave it running in `tmux`. Prometheus keeps running and live data is not touched. Once `scripts/restore-prometheus.sh` is deployed, run its `fetch` and `verify` on the newest generation instead, then delete `/var/lib/skyeye-restore/<id>` the same way.
+4. **Backup verification** — list completed generations, then fetch and verify the newest one. Prometheus can keep serving while the data is staged and read. Use the [restore procedure](#restore-prometheus-tsdb-from-s3-snapshot) and record the generation ID, result and elapsed time.
 
 ## Quarterly (1-2 hours)
 
@@ -45,18 +45,74 @@ If all three are fine, you're done. Total: under 2 minutes.
 
 ## Yearly
 
-1. **SSL cert on ppclub.tw** — ACME auto-renew via Caddy; 14-day alert gives 16-day buffer. If alert ever fires, the renew path is broken.
-2. **Service Token refresh** — create a new CF Access Service Token, re-run agent setup on each host, delete old token after confirming all agents swapped.
-3. **Review `monitoring-plan-v2.md`** — revisit assumptions (traffic, retention, budget).
+1. **SSL cert on ppclub.tw** — ACME auto-renew via Caddy; the warning covers a positive remaining lifetime below 14 days. If alert ever fires, the renew path is broken.
+2. **Service Token refresh** — create a new CF Access Service Token, update its assigned hosts and verify fresh samples and logs before revoking the previous token.
+3. Review the [project brief](project-brief.md) against current traffic, retention and budget. Historical sizing assumptions are in the [original design](archive/monitoring-plan-v2.md).
 4. **Runner pool GitHub PAT** — rotate `pool-status/secrets/github_token` two weeks before its 1-year expiry (see [Runner pool GitHub PAT](#runner-pool-github-pat-pool-statussecretsgithub_token) below).
 
 ---
+
+## Deploy a reviewed central commit
+
+On the central checkout, set `TARGET` to the reviewed merge SHA. For changes to Prometheus, Alertmanager, Loki rules and provisioned dashboards, run:
+
+```bash
+scripts/central-deploy --status
+scripts/central-deploy --dry-run --expect "$TARGET" &&
+  scripts/central-deploy --expect "$TARGET"
+```
+
+The deploy checks the fetched tip, validates before fast-forwarding and verifies the affected services before recording the SHA. A second deploy (including a dry run) stops before fetching while the checkout is locked. If it reports paths requiring manual recreation, follow the service procedure before using `--manual-applied`. For new services use [the container procedure](#deploy-a-commit-that-adds-a-container). For major upgrades use the [Grafana](../runbooks/grafana-upgrade.md) or [Alertmanager](../runbooks/alertmanager-upgrade.md) runbook. Deploy Alloy separately on each applicable host.
+
+### What `scripts/central-deploy` proves
+
+Before the checkout moves, including in a dry run, the script validates the target Prometheus and Alertmanager configuration, dashboard files and Loki rules.
+
+- **Dashboards:** every `*.json` must be one JSON object with a `title` and a `uid`, with no uid repeated anywhere and no title repeated in a folder. Grafana silently drops a repeated title, and a repeated uid stops it writing any dashboard. A `title` or `uid` with spaces around it, or a string `refresh` under `5s` or that Grafana cannot parse, is refused too: Grafana rewrites those, so the served copy would never match the file. Write `refresh` as a whole number and one unit (`30s`, `5m`, `1h`), or `""` for none.
+- **Loki rules:** the ruler from the pinned `grafana/loki` image loads them in a throwaway container with no network (under a second, about 85 MB). This catches YAML errors, unknown fields, empty files, LogQL syntax errors and duplicate groups. Rule files must sit directly in `loki/rules/fake/`.
+
+The rule check does not catch a valid rule that means the wrong thing: a label typo that never matches, a log query used as an alert (it loads and only fails when evaluated), query limits, or Alertmanager routing and shadow/canary policy. Dashboards are not checked past the fields above; panels, queries and datasources are not.
+
+After a Prometheus reload it reads `prometheus_config_last_reload_successful` and the success timestamp from Prometheus's own `/metrics`: the value must be 1 and the timestamp no older than this run's reload. It does not query them, because the scraped sample can be a whole scrape interval old and still show the failure from before a reload that just succeeded. `--status` reads the same live values.
+
+After the checkout moves, a changed rule or dashboard must be seen loaded before the commit is recorded in `.git/skyeye-central-deploy.applied`:
+
+- **Loki:** the rules the ruler reports at `/prometheus/api/v1/rules` must equal the rules from the throwaway ruler in everything except evaluation state, a group's `limit` included. `loki_ruler_config_last_reload_successful` stays 1 when a file is rejected, so it proves nothing. Loki 3.1.1 accepts `keep_firing_for` but drops it on load, so that field has no effect and is not confirmed.
+- **Grafana:** each changed dashboard must be served with the content of its file, from that file. Every uid any dashboard file had at the last apply, at HEAD or in any commit between the last apply and the target must be gone unless the target has it; a failed run can publish a version the next commit deletes again. With no record the whole history counts. The message names each uid still served, with the commit and path it was last in: check in Grafana whether it is still there, then delete a leftover there or bring its file back in Git. Only changed files are compared, because a UI edit to an unchanged dashboard stays in the database and is not a failure. A file counts as changed if a commit on the branch's first-parent line since the last apply touched it, even when its content is back where it was: a failed run may have left Grafana serving the version in between under the same uid. A merge counts only for what it changed against its first parent (the branch's previous tip), so merging a branch forked before the last apply does not count a dashboard change the last apply already held. If an earlier run failed and someone then edits a listed dashboard in the UI, export the edit to Git or undo it.
+- **No applied record:** nothing tells a UI edit from a load that never happened, so every rule and every dashboard is compared. A dashboard edited in the UI then blocks the record, and there is no flag to skip it. The message names the uid: export the edit to Git and deploy that, or undo it in Grafana (dashboard settings → Versions), then rerun. This happens once, on the first run that has no record.
+
+If that does not happen within `SKYEYE_ACCEPT_TIMEOUT` seconds (default 150), the run exits 1 with `is published but not loaded`. The checkout stays at the target, nothing is recorded and nothing rolls back, because Prometheus and Alertmanager already run that commit. Inspect the reported group or dashboard to see which version is still served. Fix the cause and rerun; the message also prints how to go back.
+
+### One-time setup for `scripts/central-deploy`
+
+A dashboard change needs a Grafana token to read dashboards back, and so does the first run on a checkout with no applied record. Without it the deploy stops before the checkout moves. Create it once:
+
+1. In Grafana, go to Administration → Users and access → Service accounts → Add service account. Name it `central-deploy` and give it the **Viewer** role, which is enough; do not raise it. Then Add service account token and copy the value.
+2. On monitoring-prod, store it outside the checkout, mode 0600. Paste the token and press Enter; it is not echoed and stays out of the shell history:
+
+   ```bash
+   install -d -m 700 /home/ubuntu/.config/skyeye
+   (umask 077 && IFS= read -rs token && printf '%s\n' "$token" >/home/ubuntu/.config/skyeye/grafana-viewer-token)
+   ```
+
+3. Confirm it works. This should print one dashboard:
+
+   ```bash
+   printf 'header = "Authorization: Bearer %s"\n' "$(cat /home/ubuntu/.config/skyeye/grafana-viewer-token)" |
+     curl --config - -fsS 'http://127.0.0.1:3000/api/search?type=dash-db&limit=1'
+   ```
+
+`SKYEYE_GRAFANA_TOKEN_FILE` overrides the path. Never commit the token or pass it on a command line. When a token expires, a dry run with a dashboard change fails with a 401; replace the file the same way.
+
+### Changing the Loki image tag
+
+The rule check runs the tag pinned in the target commit and never pulls it (`--pull=never`), so nothing is downloaded onto the host by a deploy. A commit that changes the tag fails closed until the image is on the host, so run `docker pull grafana/loki:<tag>` first. The check needs `/bin/sh`, `wget` and `-target=ruler` in the image; if a new image lacks them, the dry run fails and the check must be updated with the tag.
 
 ## Emergency playbook
 
 ### A Telegram 🚨 High fires
 
-1. Click the runbook link in the message → runbooks/*.md on GitHub. Follow the steps.
+1. Follow the runbook link if present. Otherwise look up the alert name in the [runbook index](../runbooks/README.md) or the originating rule.
 2. If unrecoverable within 15 min, acknowledge in Telegram (reply to the bot message with context so team sees it), silence the alert for 1 h while you work. Never silence `TradingCriticalSafetyState` alone: see [the Trading silence rule](../runbooks/trading-alert-promotion.md#silence-規則).
 3. After resolution, note cause in `runbooks/` or an incident doc. If a new class of problem, add a new rule.
 
@@ -64,13 +120,15 @@ If all three are fine, you're done. Total: under 2 minutes.
 
 Symptom: the external heartbeat service reports `skyeye-monitoring-prod` down (no `SkyEyeWatchdog` ping for 15 minutes), or no silent `DailyHeartbeat` in Telegram for 2+ mornings and `24h Telegram 通知` reads 0.
 
-The external check is the primary signal: `SkyEyeWatchdog` is tied to the TSDB head and pings through Alertmanager, so a dead EC2, Docker, Prometheus or Alertmanager, a full disk that stops TSDB writes, or a lost outbound network all stop the pings. Follow [`runbooks/skyeye-watchdog.md`](../runbooks/skyeye-watchdog.md#外部服務告警時). It does not see an inbound tunnel outage; that is `AllRemoteAgentsSilent` ([runbook](../runbooks/all-remote-agents-silent.md)). Before planned downtime longer than 10 minutes, pause the external check.
+Once commissioned, the external check is the primary signal: `SkyEyeWatchdog` is tied to the TSDB head and pings through Alertmanager, so a dead EC2, Docker, Prometheus or Alertmanager, a full disk that stops TSDB writes, or a lost outbound network all stop the pings. Follow [`runbooks/skyeye-watchdog.md`](../runbooks/skyeye-watchdog.md#外部服務告警時). It does not see an inbound tunnel outage; that is `AllRemoteAgentsSilent` ([runbook](../runbooks/all-remote-agents-silent.md)). Before planned downtime longer than 10 minutes, pause the external check.
 
 1. **External check** — open the heartbeat service and look at the last ping time. No ping but the host is reachable: check the `deadman-external` errors in the Alertmanager log.
 2. **SSH monitoring-prod**:
    ```bash
    sudo docker compose -f /home/ubuntu/SkyEye/docker-compose.yml ps
-   # All 7 services should be Up (6 until node-exporter is deployed)
+   # Compare ps --all with the services declared by the checkout on this host.
+   sudo docker compose -f /home/ubuntu/SkyEye/docker-compose.yml config --services
+   sudo docker compose -f /home/ubuntu/SkyEye/docker-compose.yml ps --all
    sudo docker compose -f /home/ubuntu/SkyEye/docker-compose.yml logs --tail=50 alertmanager prometheus grafana loki cloudflared
    ```
 3. **Tunnel down?** — `sudo docker compose restart cloudflared`. Usually recovers within 30 s.
@@ -79,19 +137,19 @@ The external check is the primary signal: `SkyEyeWatchdog` is tied to the TSDB h
 
 ### Restore Prometheus TSDB from S3 snapshot
 
-> **This procedure has never been rehearsed, and no existing backup has ever been proven restorable.** Each `s3://skyeye-prometheus-snapshots/<date>/` prefix has no completion marker, so a prefix can look complete and still be partial. Treat every step's output as evidence, not as a formality.
-
-**`scripts/restore-prometheus.sh` replaces the numbered steps once it is deployed.** As of 2026-11-06 it is on master but not on monitoring-prod, so the numbered steps are the only path on the host. The new backup script publishes to `generations/<date>/<id>/` with a `MANIFEST.json`, and the numbered steps read date prefixes only, so a generation needs the tool. The tool also reads old date prefixes with `--legacy-prefix YYYY-MM-DD`.
+Use the [restore helper](../scripts/restore-prometheus.sh) from the deployed checkout. The current [backup script](../scripts/backup-prometheus.sh) uploads to `generations/<UTC-date>/<snapshot-id>/` and publishes `MANIFEST.json` last. Start with a completed generation returned by `list`.
 
 ```bash
 cd /home/ubuntu/SkyEye
 sudo scripts/restore-prometheus.sh list
-sudo scripts/restore-prometheus.sh fetch <id>
-sudo scripts/restore-prometheus.sh verify <id>        # hours: run it in tmux
-sudo scripts/restore-prometheus.sh switch <id> --yes  # needs Wan's approval; add --fresh only if _data is missing or empty
+# Set ID to the snapshot ID from the selected generation.
+sudo scripts/restore-prometheus.sh fetch "$ID" &&
+  sudo scripts/restore-prometheus.sh verify "$ID"
 ```
 
-A failed health check after `switch` rolls back by itself. `rollback` undoes the last switch, and `finalize --yes` deletes the renamed-aside data at least 24 hours later. `--help` is the full reference. The tool passed a drill against a real Prometheus in a local VM, with `aws` faked (`tests/backup/README.md`). Real S3 has not been tested.
+Allow free space of twice the generation size plus 1 GiB. Keep the potentially long full read in `tmux`. On return code 0, record the result. For a restore approved by the operator, run `sudo scripts/restore-prometheus.sh switch "$ID" --yes`. The helper re-hashes staging, preserves the current data and rolls back on a failed health check. Use `--fresh` only on a rebuilt host with a missing or empty data directory. `rollback` reverses the last switch. `finalize --yes` removes the saved data after at least 24 hours. See `scripts/restore-prometheus.sh --help` for locking, gap handling and exit codes.
+
+For an older date-only S3 prefix use `--legacy-prefix YYYY-MM-DD` in place of the ID for fetch, verify and switch. These prefixes lack a manifest. The [local restore drill](../tests/backup/README.md) used a real TSDB and a simulated S3 service. Production evidence is a successful verification of the selected generation.
 
 **Time estimate.** These are estimates for a 1.9 GB generation, and none has been measured on monitoring-prod. The drill's 2 seconds of downtime was on 200 KB of data and does not scale.
 
@@ -102,7 +160,11 @@ A failed health check after `switch` rolls back by itself. `rollback` undoes the
 | `promtool` full read | 1-4 hours | Earlier estimate, not measured on the host |
 | Switch downtime | About 1-2 minutes | Stop limit of 60 seconds, plus startup load |
 
-The total is about 1-4 hours, nearly all of it the full read, or about 5 minutes without it. `switch` hashes the staged data again before it stops Prometheus; that takes tens of seconds and is not downtime.
+Allow for the full read before switching. `switch` hashes the staged data again before it stops Prometheus; that takes tens of seconds and is not downtime.
+
+#### Legacy recovery on a checkout without the helper
+
+The numbered procedure below applies only to the old date-prefix layout when the host lacks `scripts/restore-prometheus.sh`. On a current checkout use the helper above for both layouts. The November 2026 space and timing observations below are historical.
 
 Live data stays intact until new data is ready:
 
@@ -318,8 +380,8 @@ On a rebuilt host the same steps apply: `docker compose up -d` has already start
 
 1. Provision new EC2 (arm64, Ubuntu 24.04, 30 GB gp3, same VPC subnet). The current root disk is 30 GB.
 2. Update `infra/iam/bootstrap.sh` with new instance ID; re-run (it's idempotent, will attach the existing role to the new instance).
-3. `bash scripts/bootstrap-monitoring-ec2.sh` — installs Docker + AWS CLI. The AWS CLI is a pinned release (2.39.3) and is installed only if the download matches the sha256 in the script; a mismatch stops the script before anything is unpacked. The comment above the pin says how to move it.
-4. `git clone` this repo, apply the one-time `alertmanager/secrets/` group/permission setup (dir `2750` setgid, secret files `0640`, owner `ubuntu`, group `65534` / `nogroup`; git-tracked `README.md` is exempt — see [`alertmanager/secrets/README.md`](../alertmanager/secrets/README.md)), and populate `alertmanager/secrets/` and `cloudflared/credentials.json` from 1Password:
+3. Clone the repository into the deployment directory on the new host, then run `bash scripts/bootstrap-monitoring-ec2.sh` — installs Docker + AWS CLI. The AWS CLI is a pinned release (2.39.3) and is installed only if the download matches the sha256 in the script; a mismatch stops the script before anything is unpacked. The comment above the pin says how to move it.
+4. In the cloned checkout, restore the local `.env` (see [the example](../.env.example)), initialize the [pool-status secret directory](../pool-status/secrets/README.md), apply the one-time `alertmanager/secrets/` group/permission setup (dir `2750` setgid, secret files `0640`, owner `ubuntu`, group `65534` / `nogroup`; git-tracked `README.md` is exempt — see [`alertmanager/secrets/README.md`](../alertmanager/secrets/README.md)), and populate `alertmanager/secrets/` and `cloudflared/credentials.json` from 1Password:
    ```bash
    cd /home/ubuntu/SkyEye
    # sudo chmod is required: a non-member owner's chmod silently drops setgid
@@ -332,7 +394,7 @@ On a rebuilt host the same steps apply: `docker compose up -d` has already start
      sudo chgrp 65534 "alertmanager/secrets/$f" && chmod 640 "alertmanager/secrets/$f"
    done
    ```
-5. `docker compose up -d`, then verify each populated secret is readable inside the Alertmanager container:
+5. Start the configured stack with `docker compose up -d`, then verify each populated secret is readable inside the Alertmanager container:
    ```bash
    for f in tg_token smtp_password email-addresses.tmpl deadman_url; do
      [ -f "alertmanager/secrets/$f" ] || continue
@@ -341,7 +403,7 @@ On a rebuilt host the same steps apply: `docker compose up -d` has already start
    ```
 6. `cloudflared tunnel route dns skyeye-monitoring-prod <hostnames>` — re-point DNS (if tunnel UUID is the same, DNS may still be valid — skip if so).
 7. Restore Prometheus data from latest S3 snapshot (see above). With the tool, use `switch <id> --yes`. Step 5 started Prometheus, so `_data` is not empty and `--fresh` would be refused. The new host's own data stays as `_data.pre-restore-*`.
-8. Verify via Grafana Overview.
+8. Verify via Grafana Overview. After restore acceptance, install the nightly backup cron with `sudo scripts/install-prometheus-backup-cron.sh`.
 
 Estimated recovery: the 45-60 minutes from cold start written here earlier predates the full read in step 7, which takes about 1-4 hours by itself. Neither number has been measured.
 
@@ -375,7 +437,7 @@ The tunnel runs a single replica, so the restart drops connections for a few sec
 
 `scripts/central-deploy` refuses a change that needs a container recreate, such as `docker-compose.yml`. Use this order for the `node-exporter` service and its `monitoring-host` job, which arrive with `bd63d1a5` (PR #61). The same order applies when adding `pool-status`: in step 0, expect `docker-compose.yml`, `pool-status/exporter.py`, and `pool-status/secrets/.gitignore` as the manual/recreate paths (still inspect every other path in the diff individually); initialize `pool-status/secrets/` (including `.git/info/exclude`) and place `github_token` (see [`pool-status/secrets/README.md`](../pool-status/secrets/README.md)) between step 1 and step 2, then run `sudo docker compose up -d pool-status` and confirm `test -r /run/secrets/pool-status/github_token` inside the container. For later commits that change `pool-status/exporter.py` (single-file bind mount, so plain `up -d` may reuse the old container and process), run `sudo docker compose up -d --force-recreate pool-status`, confirm `pool-status` is up and readable, and then record the SHA with `scripts/central-deploy --dry-run --manual-applied "$TARGET"` and `--manual-applied "$TARGET"`. It has run on a local Compose stack and against stubbed docker, not on monitoring-prod.
 
-Set up the Grafana token first: see [the one-time setup](../README.md#one-time-setup-for-scriptscentral-deploy). `HostDiskCritical` and `HostOOM` are non-shadow High, so they reach Telegram as soon as their conditions hold. Check disk and memory in step 0.
+Set up the Grafana token first: see [the one-time setup](#one-time-setup-for-scriptscentral-deploy). `HostDiskCritical` and `HostOOM` are non-shadow High, so they reach Telegram as soon as their conditions hold. Check disk and memory in step 0.
 
 ```bash
 cd /home/ubuntu/SkyEye
@@ -383,7 +445,7 @@ cd /home/ubuntu/SkyEye
 # 0. Checks
 df -h / ; free -m ; findmnt -no PROPAGATION /     # the last one must print shared
 git status --short ; git fetch origin master
-git diff --name-only HEAD origin/master           # docker-compose.yml must be the only recreate path
+git diff --name-only HEAD origin/master           # inspect every manual/recreate path before proceeding
 TARGET=$(git rev-parse origin/master)             # must be the newest commit
 
 # 1. Move the checkout first. Compose reads this file.
@@ -448,7 +510,7 @@ cd /home/ubuntu/SkyEye
 
 # 0. Checks
 git status --short ; git fetch origin master
-git diff --name-only HEAD origin/master           # docker-compose.yml must be the only recreate path
+git diff --name-only HEAD origin/master           # inspect every manual/recreate path before proceeding
 TARGET=$(git rev-parse origin/master)             # must be the newest commit
 BEFORE=$(git rev-parse HEAD)                      # for a rollback
 grep -c '^GF_ADMIN_PW=' .env                      # 1; checks the key only, never print the value
@@ -490,7 +552,7 @@ scripts/central-deploy --manual-applied "$TARGET"
 
 If sqlite3 is not installed, `sudo` answers `command not found`: skip that check and do not install a package for it. If any other part of step 1 fails, or the check prints anything but `ok`, run `sudo docker compose start grafana` and stop there. The checkout has not moved, and `start` brings back the same container.
 
-`central-deploy` reads Grafana only for a dashboard change or on a first run with no deploy record. This change touches no dashboard, so step 5 is what checks the service account token. The token file is the one from [the one-time setup](../README.md#one-time-setup-for-scriptscentral-deploy). If a line fails, do not run step 6. `HTTP 401` means Grafana does not accept that token: replace it as in the setup and repeat step 5.
+`central-deploy` reads Grafana only for a dashboard change or on a first run with no deploy record. This change touches no dashboard, so step 5 is what checks the service account token. The token file is the one from [the one-time setup](#one-time-setup-for-scriptscentral-deploy). If a line fails, do not run step 6. `HTTP 401` means Grafana does not accept that token: replace it as in the setup and repeat step 5.
 
 After step 4, Wan opens https://grafana.wanbrain.com in a new tab. It must open without a Grafana login page, Profile must show the same user id, the org role must be Admin and the starred dashboards must be there. `sudo docker compose logs --since 10m grafana | grep 'Failed to authenticate request'` then shows nothing new.
 
@@ -569,26 +631,17 @@ Old token is instantly invalidated. Save new token to 1Password.
 
 ### CF Access Service Token (`skyeye-agent-push`)
 
-This is the token every Alloy agent uses. Rotating it means every product host needs its agent config re-rendered.
+Inventory the hosts assigned to the credential being rotated. General Linux hosts can share `skyeye-agent-push`. Windows uses dedicated host files, and Trading installations have their own access arrangements. Authorize the replacement on both push applications before switching any assigned hosts.
 
-1. In CF Zero Trust → Access → Service Auth → find `skyeye-agent-push` → **rotate** (generates new secret, same name).
-2. For each product host:
-   ```bash
-   ssh host && cd /home/ubuntu/skyeye-agent && git pull
-   # re-export the new CF_ACCESS_CLIENT_ID / SECRET
-   sudo -E bash agents/alloy/setup.sh
-   ```
-3. Verify in central Grafana that `up{product="X"}` stays 1 during and after.
+- Generic Linux: re-render from that host’s complete existing settings. For a shared host preserve all journal and scrape mappings. [Alloy setup](../agents/alloy/README.md#shared-hosts-multiple-products-on-one-machine)
+- Windows: follow the Windows token rotation procedure for the affected host. [Windows onboarding](../runbooks/windows-host-onboarding.md)
+- Trading: follow the host-specific procedure and verify unaffected streams when a Linux instance shares Alloy. [Trading handoff](trading-new-server-handoff.md#rotation-revocation-and-retirement)
+
+Verify fresh metrics and log entries from each affected source before revoking the previous token. An active Alloy process alone does not confirm ingestion.
 
 ### Grafana admin password
 
-```
-OR openssl rand -base64 48 | tr -d '+/=' | head -c 32
-```
-
-Update `.env` on monitoring-prod, `docker compose up -d --force-recreate grafana`. Save to 1Password.
-
-Note: browsers sign in through Cloudflare Access (see [Grafana sign-in](#grafana-sign-in-cloudflare-access-jwt)); the admin password is only for the emergency steps there. Grafana reads `GF_ADMIN_PW` only when it creates its database, so changing `.env` alone does not change an existing password; `grafana cli admin reset-admin-password --password-from-stdin` does, as in those steps.
+`GF_ADMIN_PW` supplies the initial password when Grafana creates its database. For an existing database, follow the `grafana cli admin reset-admin-password --password-from-stdin` procedure and update the saved credential. Browser sign-in uses Cloudflare Access. [Grafana sign-in and recovery](#grafana-sign-in-cloudflare-access-jwt)
 
 ### Runner pool GitHub PAT (`pool-status/secrets/github_token`)
 
@@ -698,8 +751,8 @@ See [`onboarding-new-product.md`](./onboarding-new-product.md). 30-minute checkl
 
 ## Retiring a product
 
-1. Stop the Alloy agent on the target host: `sudo bash /home/ubuntu/skyeye-agent/agents/alloy/uninstall.sh`
-2. Metrics / logs for that product age out per retention (30 days).
+1. On a dedicated generic Linux host, run `sudo bash agents/alloy/uninstall.sh` from its checkout. On a shared host, remove only the retiring service’s entries from the journal and scrape maps, validate the render and verify the other products still deliver data. For Trading use the [target retirement procedure](../agents/alloy/trading/README.md#add-or-remove-a-trading-target).
+2. Logs age out after 720 hours. Prometheus retains up to 30 days subject to its 4 GB size limit.
 3. Silence any stale alerts: `http://127.0.0.1:9093/#/silences` — matcher `product=PRODUCT`.
 4. Delete the product's dashboard folder: `git rm -r grafana/dashboards/<ProductName>/`
 5. If the product's alert rules have product-specific selectors that no longer make sense, trim.
@@ -722,7 +775,7 @@ New product added = $0 incremental (agent runs on the product's own host).
 ## FAQ
 
 **Q: Why are there Low alerts that are always firing?**
-A: `DailyHeartbeat` is a `vector(1)` rule — intentional. Its daily silent Telegram message proves the full Prom→AM→Telegram path is alive. If it stops arriving, something's broken. `SkyEyeWatchdog` is also always firing (`severity=None`, so the Overview panels skip it); it is the external dead man's switch ping and never reaches Telegram.
+A: `DailyHeartbeat` is a `vector(1)` rule — intentional. Its daily silent Telegram message proves the full Prom→AM→Telegram path is alive. If it stops arriving, something's broken. `SkyEyeWatchdog` fires while the TSDB head is fresh (`severity=None`, so the Overview panels skip it); it is the external dead man's switch ping and never reaches Telegram.
 
 **Q: Why does the scrape `job` label say `integrations/unix` instead of `node-exporter`?**
 A: Alloy's `prometheus.exporter.unix` integration sets its own job name. Our rules don't filter by `job` so it doesn't matter.
@@ -731,10 +784,10 @@ A: Alloy's `prometheus.exporter.unix` integration sets its own job name. Our rul
 A: Label collision. `job` is reserved by Prometheus scrape_configs, so any app-side metric with a `job` label gets its label renamed to `exported_job` on ingestion. If you add a scheduler-like metric, avoid naming a label `job`.
 
 **Q: My alert didn't reach Telegram.**
-A: Check `alertmanager_notifications_total{integration="telegram"}` — if it incremented, AM sent but your client didn't surface it (scroll up in the group, check notification settings). If it didn't increment, check `alertmanager_notifications_failed_total` and AM logs.
+A: Check the rule’s labels and [routing order](../alertmanager/alertmanager.yml), active interval, silences and inhibition. Compare Telegram notification attempts with failures and inspect Alertmanager logs. Receipt of the message in Telegram confirms delivery.
 
-**Q: Can I add a new alert rule without redeploying?**
-A: Yes. Edit `prometheus/rules/*.yml`, then `curl -X POST http://127.0.0.1:9090/-/reload`. Changes are live within seconds.
+**Q: Can I load a new alert rule without restarting Prometheus?**
+A: Yes. Commit the rule in shadow mode and deploy the reviewed change using [the central deployment procedure](#deploy-a-reviewed-central-commit).
 
 **Q: I made a UI edit in Grafana and it disappeared.**
-A: Provisioning reloads JSON from disk every 60 s. Your UI edits are temporary. To persist: **Export → Export as code → Download file** (leave **Export for sharing externally** off; keep classic JSON, not a v2 resource — Grafana 12.4 writes `schemaVersion: 42`) → overwrite `grafana/dashboards/<Folder>/<uid>.json` → git commit.
+A: Check whether the provisioned file changed. For an intentional UI edit, export the classic JSON and follow the [dashboard editing procedure](grafana-conventions.md#workflow--modifying-a-provisioned-dashboard).

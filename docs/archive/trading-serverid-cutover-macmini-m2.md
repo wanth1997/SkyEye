@@ -1,5 +1,7 @@
 # Trading Mac mini server_id cutover: `tnauqquant-prod-1` → `macmini-m2`
 
+> **已結案。** 本頁記錄一次性更名與舊資料處置；現行 target 請見 [Trading inventory](../../prometheus/rules/trading-targets.yml)。
+
 > **決策：** 2026-10-31 使用者決策 D14 — 真正更名 label，不使用 Grafana display mapping。Trading01 維持 `trading01`。
 >
 > **本文件是 operator 程序，repo 變更 merge 後不會自動生效。** 舊 ID 只保留在本文件中，供 cutover、rollback 與查詢歷史使用。
@@ -61,7 +63,7 @@ q 'count by (__name__) ({__name__=~"trading_strategy_.+",server_id="tnauqquant-p
 
 dry run 印出 `--expect names … but origin/master is …` 時不要進入 Step 1。這個區塊其餘命令都是唯讀，照樣執行，用 `--dry-run` 列出的 commits 確認 merge 後多出什麼。核准人同意它們一起上線，才把 `MERGE` 設為新的 `origin/master` 完整 SHA 並重跑 Step 0；否則延後 cutover。
 
-`--dry-run` 必須以 `Dry run: validation passed` 結束。若它拒絕部署（dirty tree、checkout 不在 master、loaded config paths 內有 untracked 檔案、需要 container recreate 的路徑、dashboard 或 Loki rule 驗證失敗、Grafana token 缺失或無效），先在 cutover 時窗外排除原因，不要改用手動 `git pull`。Grafana token 的建立步驟見 [README](../README.md#one-time-setup-for-scriptscentral-deploy)；monitoring-prod 沒有 applied 紀錄時，這次部署也需要 token。
+`--dry-run` 必須以 `Dry run: validation passed` 結束。若它拒絕部署（dirty tree、checkout 不在 master、loaded config paths 內有 untracked 檔案、需要 container recreate 的路徑、dashboard 或 Loki rule 驗證失敗、Grafana token 缺失或無效），先在 cutover 時窗外排除原因，不要改用手動 `git pull`。Grafana token 的建立步驟見 [README](../operations.md#one-time-setup-for-scriptscentral-deploy)；monitoring-prod 沒有 applied 紀錄時，這次部署也需要 token。
 
 也檢查 Alertmanager silences（`http://127.0.0.1:9093/#/silences`）：記下 matcher 含 `server_id="tnauqquant-prod-1"` 的 silence，Step 6 再處理。
 

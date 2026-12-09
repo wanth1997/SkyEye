@@ -149,12 +149,12 @@ am amtool silence add --alertmanager.url=$AM --duration=1h \
 
 Canary 通過且 Wan 核准後才開。
 
-- `alertmanager.yml` 已經沒有 `example.invalid`。
+- `alertmanager/alertmanager.yml` 已經沒有 `example.invalid`。
 - 三條 rule 改 `page`。`TradingCriticalSafetyState` 要先升，或同一個 commit。
 - 更新 `prometheus/rules/tests/trading.test.yml` 裡這三條的預期 label。
 - 拿掉 email route 的 `notification_mode="page"`，非 Trading 的 High 才開始送 email。
-- 把 `test-alert-routing.sh` 的 `High without a mode stays on Telegram` 改成兩個 sink 都收到。
-- 更新 `AGENTS.md`、`monitoring-plan-v2.md` 的 email 敘述，以及 `runbooks/trading-process-down.md` 的 shadow 敘述。
+- 把 `tests/trading/test-alert-routing.sh` 的 `High without a mode stays on Telegram` 改成兩個 sink 都收到。
+- 同步[專案規則](../AGENTS.md)、[專案概況](../docs/project-brief.md)、[告警對照表](README.md)與[程序告警手冊](trading-process-down.md)中的 email 與 shadow 狀態。
 
 ## 回滾
 

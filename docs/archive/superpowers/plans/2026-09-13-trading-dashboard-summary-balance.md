@@ -1,5 +1,7 @@
 # Trading Dashboard Summary and Balance Implementation Plan
 
+> **Historical design and implementation record.** See the [Trading dashboards](../../../../grafana/dashboards/Trading/) and [operator guide](../../../../agents/alloy/trading/README.md) for the current implementation.
+
 > **For agentic workers:** Use executing-plans to implement this plan task-by-task.
 
 **Goal:** Merge detail status panels, remove displayed risk P&L, and show total balance.

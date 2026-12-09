@@ -2,6 +2,8 @@
 
 This directory contains the one-shot installer for **Grafana Alloy** — a single agent binary that collects logs and metrics from a host and pushes them to the central SkyEye monitoring stack via Cloudflare Tunnel.
 
+For a shared Linux host such as PROD02, use the [shared-host procedure](#shared-hosts-multiple-products-on-one-machine) to preserve every application scrape and journal mapping. The single-product examples below assume a dedicated host.
+
 For tnauqquant on macOS, use the dedicated parameterized agent under
 `agents/alloy/trading/`. It tails raw log files and runs a read-only launchd
 probe; it does not use the Linux journald installer documented below.
@@ -14,7 +16,7 @@ exporter and Event Log). See [`windows/README.md`](./windows/README.md) and
 
 | Phase | Enabled by | Collected |
 |---|---|---|
-| **2A** (current) | Always | systemd journal (selected units), PII-scrubbed, → central Loki |
+| **2A** | Always | systemd journal (selected units), PII-scrubbed, → central Loki |
 | 2B | `PROM_PUSH_URL` set | node_exporter (CPU/RAM/disk/net) → central Prometheus |
 | 2C | `APP_METRICS_TARGET` or `APP_METRICS_PRODUCT_MAP` set | App `/metrics` scrape → central Prometheus |
 
@@ -50,7 +52,7 @@ Required:
 |---|---|---|
 | `PRODUCT` | `ppclub` | free-form, becomes a Loki label |
 | `SERVER_ID` | `ppclub-prod` | unique per host |
-| `JOURNAL_MATCHES` | `_SYSTEMD_UNIT=ppclub-backend.service _SYSTEMD_UNIT=caddy.service` | space-sep OR filter, journalctl syntax |
+| `JOURNAL_MATCHES` | `_SYSTEMD_UNIT=linkcourt.service _SYSTEMD_UNIT=caddy.service` | space-sep OR filter, journalctl syntax |
 | `LOKI_PUSH_URL` | `https://loki-push.wanbrain.com/loki/api/v1/push` | central endpoint |
 | `CF_ACCESS_CLIENT_ID` | `xxx.access` | from 1Password: "SkyEye CF Access Service Token" |
 | `CF_ACCESS_CLIENT_SECRET` | *(long random string)* | script will prompt (hidden) if unset |
@@ -64,7 +66,7 @@ Required:
 
 export PRODUCT=ppclub
 export SERVER_ID=ppclub-prod
-export JOURNAL_MATCHES='_SYSTEMD_UNIT=ppclub-backend.service _SYSTEMD_UNIT=caddy.service'
+export JOURNAL_MATCHES='_SYSTEMD_UNIT=linkcourt.service _SYSTEMD_UNIT=caddy.service'
 export LOKI_PUSH_URL=https://loki-push.wanbrain.com/loki/api/v1/push
 export CF_ACCESS_CLIENT_ID='xxx.access'
   export CF_ACCESS_CLIENT_SECRET='<paste from 1Password>'
@@ -88,7 +90,7 @@ On your laptop / any browser, open `https://grafana.wanbrain.com`:
 
 1. **Explore** → datasource: **Loki**
 2. Query: `{product="ppclub"}`
-3. Within ~30 seconds you should see log lines from `ppclub-backend.service` and `caddy.service`
+3. Within ~30 seconds you should see log lines from `linkcourt.service` and `caddy.service`
 
 ### 5. Verify PII scrub
 
@@ -208,7 +210,7 @@ git pull
 # Keep existing Phase 2A vars (if session is fresh, re-export them)
 export PRODUCT=ppclub
 export SERVER_ID=ppclub-prod
-export JOURNAL_MATCHES='_SYSTEMD_UNIT=ppclub-backend.service _SYSTEMD_UNIT=caddy.service'
+export JOURNAL_MATCHES='_SYSTEMD_UNIT=linkcourt.service _SYSTEMD_UNIT=caddy.service'
 export LOKI_PUSH_URL=https://loki-push.wanbrain.com/loki/api/v1/push
 
 # NEW: Phase 2B — enable metrics push
@@ -244,7 +246,7 @@ node_filesystem_avail_bytes{product="ppclub", mountpoint="/"}
 
 ## Phase 2C — app `/metrics` scrape
 
-Once the app exposes `/metrics` on localhost (see [docs/phase-2c-ppclub-changes.md](../../docs/phase-2c-ppclub-changes.md) for the FastAPI side), add:
+Once the app exposes `/metrics` on localhost (see [the FastAPI instrumentation guide](../../docs/code-patterns/python-fastapi.md) for the FastAPI side), add:
 
 ```bash
 export APP_METRICS_TARGET=localhost:8090
@@ -257,7 +259,8 @@ If the app protects `/metrics` with a bearer token, export the same token before
 running setup:
 
 ```bash
-export APP_METRICS_BEARER_TOKEN='<paste app metrics token>'
+read -rsp 'Application metrics bearer token: ' APP_METRICS_BEARER_TOKEN; echo
+export APP_METRICS_BEARER_TOKEN
 sudo -E bash agents/alloy/setup.sh
 unset APP_METRICS_BEARER_TOKEN
 ```
@@ -281,7 +284,7 @@ In Alloy/Prometheus `remote_write`, `external_labels` only fill labels a series 
 |---|---|---|
 | `PRODUCT` | `services` | Host-level `external_labels.product` for `prometheus.remote_write.central` |
 | `SERVER_ID` | `PROD02` | Unique host ID |
-| `JOURNAL_PRODUCT_MAP` | `'ppclub-backend.service\|caddy.service=ppclub;enyoung-menu.service=enyoung;zenincome-api.service\|zenincome-web.service=zenincome'` | Semicolon-separated `units=product` pairs (`\|` separates units). Emits one `loki.source.journal` per product. Makes `JOURNAL_MATCHES` optional. |
+| `JOURNAL_PRODUCT_MAP` | `'linkcourt.service\|linkcourt-scheduler.service\|caddy.service=ppclub;enyoung-menu.service=enyoung;zenincome-api.service\|zenincome-web.service=zenincome'` | Semicolon-separated `units=product` pairs (`\|` separates units). Emits one `loki.source.journal` per product. Makes `JOURNAL_MATCHES` optional. |
 | `APP_METRICS_PRODUCT_MAP` | `'localhost:8090\|localhost:8091@linkcourt-scheduler\|localhost:8092=ppclub;127.0.0.1:2112=zenincome'` | Requires `PROM_PUSH_URL`; mutually exclusive with `APP_METRICS_TARGET`. Semicolon-separated `targets=product` pairs (`\|` separates targets). Each target defaults to `service="<product>-backend"`; append `@<service>` to override `service` for that target. Emits one `prometheus.scrape "app_<product>"` block per product with `job_name="<product>-backend"` and `product="<product>"` on every target. Use one consistent notation for the same endpoint; cross-product duplicate detection compares address strings case-insensitively. |
 | `APP_METRICS_BEARER_TOKEN_<PRODUCT>` | `APP_METRICS_BEARER_TOKEN_PPCLUB='<token>'` | Optional per-product Bearer token (`<PRODUCT>` uppercased, `-` → `_`). Applied only to that product's scrape block. Bare `APP_METRICS_BEARER_TOKEN` is rejected with `APP_METRICS_PRODUCT_MAP` so one product's token cannot leak to another. |
 
@@ -299,7 +302,7 @@ export PRODUCT=services
 export SERVER_ID=PROD02
 export LOKI_PUSH_URL=https://loki-push.wanbrain.com/loki/api/v1/push
 export PROM_PUSH_URL=https://prom-push.wanbrain.com/api/v1/write
-export JOURNAL_PRODUCT_MAP='ppclub-backend.service|caddy.service=ppclub;enyoung-menu.service=enyoung;zenincome-api.service|zenincome-web.service=zenincome'
+export JOURNAL_PRODUCT_MAP='linkcourt.service|linkcourt-scheduler.service|caddy.service=ppclub;enyoung-menu.service=enyoung;zenincome-api.service|zenincome-web.service=zenincome'
 export APP_METRICS_PRODUCT_MAP='localhost:8090|localhost:8091@linkcourt-scheduler|localhost:8092=ppclub;127.0.0.1:2112=zenincome'
 
 export CF_ACCESS_CLIENT_ID='xxx.access'

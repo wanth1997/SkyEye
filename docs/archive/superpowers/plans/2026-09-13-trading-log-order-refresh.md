@@ -1,5 +1,7 @@
 # Trading 日誌順序與刷新延遲 Implementation Plan
 
+> **Historical design and implementation record.** See the [Trading dashboards](../../../../grafana/dashboards/Trading/) and [operator guide](../../../../agents/alloy/trading/README.md) for the current implementation.
+
 > **2026-10-29 對帳：** dashboard JSON 與對應 central-config tests 已在 master；Phase 3 的空白發布／部署 checkbox 是當時 checkpoint，不代表程式尚未合併。未有新的中央 binary／provisioning identity 與瀏覽器證據時，不把 Git 合併標成現在 production 已驗證。
 
 

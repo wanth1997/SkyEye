@@ -1,5 +1,7 @@
 # ZenIncome — Layer 1 `/metrics` patch
 
+> **Historical product patch.** The [Go guide](../code-patterns/go.md) covers new instrumentation. The [provisioned ZenIncome dashboard](../../grafana/dashboards/ZenIncome/zenincome-logs-overview.json) contains the runtime queries.
+
 Drop-in expansion so the funding-rate bot exposes Go runtime metrics to
 SkyEye's Alloy agent. ~5 lines of code. No business logic change.
 
@@ -10,7 +12,7 @@ SkyEye's Alloy agent. ~5 lines of code. No business logic change.
 - **Exposed**: Go runtime (`go_*`) + process (`process_*`) metrics
 - **Phase 2B upgrade**: Layer 2 (HTTP middleware) and Layer 3 (business
   counters) come later in separate patches — see
-  [`docs/code-patterns/go.md`](./code-patterns/go.md) for the full pattern
+  [`docs/code-patterns/go.md`](../code-patterns/go.md) for the full pattern
 
 ## Risk
 
@@ -167,7 +169,7 @@ sudo systemctl restart zenincome-api.service
 
 ## Follow-ups after Layer 1 lands
 
-Covered in [`docs/code-patterns/go.md`](./code-patterns/go.md):
+Covered in [`docs/code-patterns/go.md`](../code-patterns/go.md):
 
 - Layer 2: HTTP middleware for `http_request_*` series (if zenincome-api has inbound HTTP)
 - Layer 3: Business counters — `zenincome_signal_received_total`,

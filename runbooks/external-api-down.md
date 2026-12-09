@@ -1,63 +1,30 @@
-# `ExternalApiDown`
+# `ExternalApiDown` / `TlsCertExpired`
 
-## Symptoms
+| Rule | Condition | Duration |
+|---|---|---|
+| `ExternalApiDown` | `probe_success{job=~"blackbox.*"} == 0` | 5 minutes |
+| `TlsCertExpired` | `probe_ssl_earliest_cert_expiry - time() < 0` | 5 minutes |
+
+Both are High. The separate Medium rule `TlsCertExpiringSoon` watches certificates with less than 14 days remaining for 10 minutes. [Rule definitions](../prometheus/rules/business.yml)
+
+## Identify the target
+
+In Grafana Explore, use the alert’s `target` and `job`. Both probe jobs run from the central Blackbox Exporter. The strict job checks NewebPay, Google OAuth and the PPClub health endpoint. The Hengfu check uses `blackbox-insecure` to probe reachability while tolerating certificate validation errors. [Scrape targets](../prometheus/prometheus.yml) · [Probe modules](../blackbox/config.yml)
 
 ```promql
-probe_success{job="blackbox"} == 0   # for 5 minutes
+probe_success{job=~"blackbox.*"} == 0
+probe_http_status_code{job=~"blackbox.*"}
+(probe_ssl_earliest_cert_expiry - time()) / 86400
 ```
 
-A blackbox HTTP probe against one of `https://core.newebpay.com/API/QueryTradeInfo` / `https://server.hengfu-i.com/` / `https://accounts.google.com/o/oauth2/v2/auth` has been failing for 5 min.
+Check the failing target’s status code and certificate dates. If several targets fail together, inspect exporter health (`up{job="blackbox-exporter"}`), DNS and outbound connectivity on the monitoring host. For an external provider, compare the probe with application-side errors:
 
-Cross-reference `ppc_external_api_duration_seconds{result=~"error|timeout"}` for application-side confirmation — the probe can fail while app calls keep working (CDN / cached route) or vice versa.
-
-## Likely causes
-
-1. Vendor outage — check their status page first
-2. PPClub EC2 outbound broken (NAT gateway / security group / DNS)
-3. SSL cert on their side expired (`openssl s_client` shows expiry)
-4. Cloudflare tunnel broken on our side → monitoring-prod can't run probe (affects blackbox probe only; PPClub-originated calls unaffected)
-5. Rate limiting — we've been getting 429s and blackbox interprets as "down"
-
-## Immediate actions
-
-From central Grafana / monitoring-prod host:
-
-```bash
-# Which target is failing
-# In Grafana explore:
-probe_success{job="blackbox"} == 0
-probe_http_status_code{job="blackbox"}         # look at the code
-probe_ssl_earliest_cert_expiry{job="blackbox"} # unix ts of cert expiry
-
-# Probe manually from the same host
-curl -v -m 10 https://core.newebpay.com/API/QueryTradeInfo 2>&1 | head
-openssl s_client -connect core.newebpay.com:443 -servername core.newebpay.com </dev/null 2>&1 | openssl x509 -noout -enddate
+```promql
+sum by (api, result) (rate(ppc_external_api_duration_seconds_count{product="ppclub",result=~"error|timeout"}[5m]))
 ```
 
-Check vendor status pages:
-
-- NewebPay: (no public status page — search their announcements)
-- Hengfu: (internal notifications only — ping their support)
-- Google OAuth: https://status.cloud.google.com
-
-From PPClub EC2 (is it just us or is the app affected too):
-
-```bash
-# Did PPClub's actual calls also start failing?
-# In central Grafana / Loki:
-{product="ppclub"} |= "NewebPay" |~ "Status.*FAIL|timeout|error"
-```
-
-If PPClub's own calls are fine but blackbox isn't → probe config issue, not a true outage.
+A 429 or a failing health endpoint can leave the vendor’s other operations available. Check the affected provider’s status or the PPClub application logs before escalating.
 
 ## Verify recovery
 
-```
-probe_success{job="blackbox",target="..."} == 1
-```
-
-## Post-incident
-
-- Record start/end from `up{}` and the app-side error rate to size the blast radius
-- If SSL cert was the cause, add a higher-priority alert: `(probe_ssl_earliest_cert_expiry - time()) / 86400 < 14` — warn 14 days ahead
-- If vendor-side: document in ops channel when and how long; useful for support case follow-ups
+Confirm `probe_success` is 1 for the same job and target. For a certificate incident, also verify the reported expiry is in the future. Record the failed interval using the probe result and application-side impact.

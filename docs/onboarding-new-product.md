@@ -21,24 +21,14 @@ Service team needs to know:
 - **Product slug** — e.g., `newsvc`, `enyoung`, `checkout` (all lowercase, kebab-case if needed; becomes the `product` label)
 - **Server ID** — unique string per host, e.g., `newsvc-prod`, `newsvc-staging-1`
 - **systemd unit name(s)** to collect logs from, e.g., `newsvc-backend.service`
-- **CF Access Client ID + Secret** — from 1Password entry `SkyEye CF Access Service Token (skyeye-agent-push)`. Both URLs (`prom-push.wanbrain.com` / `loki-push.wanbrain.com`) already have this token allowed, so you do NOT need to rotate or create a new token per product.
-- **App `/metrics` port** (optional, only if backend exposes Prometheus metrics) — e.g., `localhost:9100`
+- **Cloudflare Access** — obtain the credential assigned to this host from the operator and confirm it is authorized on the intended push applications. Windows and Trading have dedicated onboarding procedures.
+- **App `/metrics` port** (optional) — choose the application’s actual loopback endpoint, e.g. `localhost:2112`
 
 ## Step-by-step
 
 ### 1. SkyEye side — register the product (5 min, SkyEye operator)
 
-```bash
-# In SkyEye repo working copy on your laptop
-cd SkyEye
-mkdir grafana/dashboards/{ProductName}   # e.g. newsvc — case/title as you want it to appear in Grafana
-echo "# Dashboards go here" > grafana/dashboards/{ProductName}/.keep
-git add grafana/dashboards/{ProductName}
-git commit -m "Register $PRODUCT in SkyEye — create dashboard folder"
-git push
-```
-
-Done. No Alertmanager / Prometheus / Loki change needed. The `product` label on incoming metrics/logs makes the existing rules (system / app / business) pick them up automatically.
+Choose the product label and a stable `server_id` for the host. Metrics and logs are accepted through the existing ingestion endpoints. When adding a product dashboard, include its JSON in the product folder and deploy the reviewed commit using the [dashboard workflow](grafana-conventions.md#workflow--creating-a-new-dashboard). An empty folder alone provisions no dashboard. Check each alert’s metric and label selectors to see which rules cover the new product.
 
 ### 2. Service team side — Alloy agent (10 min)
 
@@ -59,7 +49,7 @@ export LOKI_PUSH_URL=https://loki-push.wanbrain.com/loki/api/v1/push
 export PROM_PUSH_URL=https://prom-push.wanbrain.com/api/v1/write
 
 # Optional: app /metrics scrape (only if backend exposes it)
-export APP_METRICS_TARGET=localhost:9100
+export APP_METRICS_TARGET=localhost:2112
 
 # CF creds — paste from 1Password; script will prompt if unset
 #   read -rs CF_ACCESS_CLIENT_SECRET; export CF_ACCESS_CLIENT_SECRET
@@ -72,40 +62,14 @@ Setup script installs Alloy via apt, renders config, starts systemd unit, prints
 
 #### Shared host (multiple products on one machine)
 
-If the host runs multiple products (such as Prod02), set `PRODUCT=services` for the host-level `external_labels` and assign each product's own `product` label using `JOURNAL_PRODUCT_MAP` and `APP_METRICS_PRODUCT_MAP`. When switching from the single-product env vars in the same shell, `unset APP_METRICS_TARGET APP_METRICS_BEARER_TOKEN` first. On Prod02, the three `ppclub` targets require Bearer auth via `APP_METRICS_BEARER_TOKEN_PPCLUB` (read with hidden input so the token does not enter shell history):
-
-```bash
-# Clear legacy single-product vars when switching from single-product usage
-unset APP_METRICS_TARGET APP_METRICS_BEARER_TOKEN
-
-export PRODUCT=services
-export SERVER_ID=PROD02
-export LOKI_PUSH_URL=https://loki-push.wanbrain.com/loki/api/v1/push
-export PROM_PUSH_URL=https://prom-push.wanbrain.com/api/v1/write
-export JOURNAL_PRODUCT_MAP='ppclub-backend.service|caddy.service=ppclub;enyoung-menu.service=enyoung;zenincome-api.service|zenincome-web.service=zenincome'
-export APP_METRICS_PRODUCT_MAP='localhost:8090|localhost:8091@linkcourt-scheduler|localhost:8092=ppclub;127.0.0.1:2112=zenincome'
-
-# Required for Prod02 ppclub targets (hidden input, sent only to ppclub targets)
-read -rsp 'ppclub metrics bearer token: ' APP_METRICS_BEARER_TOKEN_PPCLUB; echo
-export APP_METRICS_BEARER_TOKEN_PPCLUB
-
-# Preview and validate in a fresh temp directory; apply only if both succeed:
-PREVIEW_DIR="$(mktemp -d)"
-bash agents/alloy/setup.sh --render-only "$PREVIEW_DIR/prod02.alloy" \
-  && alloy validate "$PREVIEW_DIR/prod02.alloy" \
-  && sudo -E bash agents/alloy/setup.sh
-rm -rf "$PREVIEW_DIR"
-
-unset APP_METRICS_BEARER_TOKEN_PPCLUB
-```
-
-See [Shared hosts in `agents/alloy/README.md`](../agents/alloy/README.md#shared-hosts-multiple-products-on-one-machine) for the full map syntax and verification queries.
+Use the [shared-host installation procedure](../agents/alloy/README.md#shared-hosts-multiple-products-on-one-machine) for `JOURNAL_PRODUCT_MAP`, `APP_METRICS_PRODUCT_MAP`, per-product bearer tokens and a private render preview. Preserve the other products’ entries when changing a host. `PRODUCT=services` labels host metrics while each application and journal source supplies its own product label.
 
 ### 3. (Optional) Instrument backend code — 10 min
 
 If the backend language is in [`docs/code-patterns/`](./code-patterns/), follow that template. Otherwise skip — logs + host metrics alone already give you a useful monitoring baseline.
 
 Currently documented:
+- **Go** — [Go instrumentation](code-patterns/go.md)
 - **FastAPI / Python** — [`docs/code-patterns/python-fastapi.md`](./code-patterns/python-fastapi.md)
 
 ### 4. Central verification (5 min, SkyEye operator)
@@ -130,28 +94,28 @@ Loki:               {server_id="PROD02"}                                        
                     {product="ppclub", server_id="PROD02"}                               # per-product logs
 ```
 
-Open the Hosts dashboard, switch Product variable to the new product (or `services` for a shared host) — host panels populate within 30 s.
+Open the Node Exporter dashboard in Hosts and select the host’s `server_id`. Check that fresh host samples appear across two scrapes. On Windows, use the separate Windows dashboard.
 
 ## Common pitfalls
 
 | Symptom | Cause | Fix |
 |---|---|---|
 | `401 Unauthorized` in alloy log | Wrong CF Access Client ID / Secret | Re-export from 1Password; `sudo -E bash setup.sh` (not plain sudo — `-E` preserves env) |
-| `403 Forbidden` | Service Token exists but the Access App didn't accept it | In CF Zero Trust → Access → Applications, ensure `prom-push` and `loki-push` apps have policy `Service Token = skyeye-agent-push` |
+| `403 Forbidden` | Service Token exists but the Access App didn't accept it | In CF Zero Trust → Access → Applications, verify that the relevant push applications allow the credential assigned to the host |
 | Logs push but metrics don't | `PROM_PUSH_URL` unset (script runs in log-only mode) | Export the var + re-run setup |
-| `up{product="X"}` returns nothing but node metrics there | Log-only mode, metrics weren't enabled | As above |
+| Host metrics arrive but the app scrape is missing | App scrape is optional or labeled per target | Check `APP_METRICS_TARGET` or `APP_METRICS_PRODUCT_MAP` and query `up` by `server_id` and app job. |
 | Alerts fire with wrong `product` label | Alloy `external_labels` or per-target labels not matching spec | Single-product host: verify `prometheus.remote_write.central` has `product = "$PRODUCT"` and `loki.source.journal` has `product = "$PRODUCT"`. Shared host: verify `PRODUCT=services` with `JOURNAL_PRODUCT_MAP` and `APP_METRICS_PRODUCT_MAP` setting per-product labels. |
 
 ## What you DON'T need to do per product
 
-- No new Alertmanager receivers — High/Medium/Low receivers handle everything, dedup by `product` label
+- No new Alertmanager receivers — High/Medium/Low receivers handle everything, group by alert and target labels from the [route tree](../alertmanager/alertmanager.yml)
 - No new Prometheus rule groups — rules in `system.yml` / `app.yml` / `business.yml` key off labels (`product`, `job=~".*-backend"`)
 - No new Cloudflare tunnels — one tunnel (`skyeye-monitoring-prod`) fronts the entire stack
 - No new Loki tenant — `auth_enabled: false`, single `fake` tenant; `product` label partitions logs
-- No new Service Token — same `skyeye-agent-push` works for every product
+- Match credential scope to the host and its onboarding procedure. A new service on an enrolled shared host can use its existing authorized push receivers.
 
 ## Reference
 
-- Full design: [monitoring-plan-v2.md](../monitoring-plan-v2.md)
+- Historical platform design: [monitoring-plan-v2.md](archive/monitoring-plan-v2.md)
 - Grafana conventions: [grafana-conventions.md](./grafana-conventions.md)
 - Agent setup detail: [agents/alloy/README.md](../agents/alloy/README.md)

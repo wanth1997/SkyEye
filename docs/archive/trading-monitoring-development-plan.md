@@ -1,5 +1,7 @@
 # Trading Monitoring Development and Server Onboarding Plan
 
+> **歷史建置計畫。** 下文的狀態、target 與核取方塊屬原始版本。新主機請依[交接文件](../trading-new-server-handoff.md)與 [Trading 安裝手冊](../../agents/alloy/trading/README.md)操作。
+
 > **2026-10-29 對帳：** 這份原始建置清單不可當作目前全未完成：`agents/alloy/trading/probe.sh`、`tests/trading/`、`prometheus/rules/trading-targets.yml` 與 Trading fleet/detail dashboard 已在主分支；producer runtime contract 需對 tnauqquant 版本另核對。現行 inventory 只有 Toobit/MEXC 與 Lighter RH，Mainnet／Ourbit 已退役；Access allowlist、shadow→paging、目前部署版號仍須各自證據。
 
 > **2026-10-31 更名（D14）：** production Mac mini 的 `server_id` 已改為 `macmini-m2`。下文決策表與 checklist 中的舊 production ID 為 2026-07-17 的歷史記錄，保留原文；現行值以 `prometheus/rules/trading-targets.yml` 與 `docs/trading-serverid-cutover-macmini-m2.md` 為準。
@@ -568,7 +570,7 @@ README.md
 
 ### 9.2 Trading Track — 交由另一個 tnauqquant agent 實作
 
-可直接貼給該 agent 的完整獨立規格：[`trading-runtime-contract-agent-spec.md`](./trading-runtime-contract-agent-spec.md)。
+可直接貼給該 agent 的完整獨立規格：[`trading-runtime-contract-agent-spec.md`](../trading-runtime-contract-agent-spec.md)。
 
 **Modify:**
 

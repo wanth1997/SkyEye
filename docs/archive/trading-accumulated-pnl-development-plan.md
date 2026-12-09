@@ -1,5 +1,7 @@
 # Trading Cross-Run Accumulated Real P&L Development Plan
 
+> **Historical implementation plan.** The [history builder](../../agents/alloy/trading/pnl-history.sh) and the [recovery runbook](../../runbooks/trading-telemetry-missing.md#pnl-history-unavailable) describe the implemented pipeline.
+
 > **Task ID:** `skyeye-trading-accumulated-pnl-20260827`
 >
 > **Status:** Final after owner resolution of round-2 findings
