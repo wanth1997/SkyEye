@@ -43,7 +43,7 @@ If all three are fine, you're done. Total: under 2 minutes.
 ## Yearly
 
 1. **SSL cert on ppclub.tw** — ACME auto-renew via Caddy; the warning covers a positive remaining lifetime below 14 days. If alert ever fires, the renew path is broken.
-2. **Service Token refresh** — create a new CF Access Service Token, update its assigned hosts and verify fresh samples and logs before revoking the previous token.
+2. **Service Token refresh** — create a new CF Access Service Token, update its assigned hosts (or M1 for `skyeye-intake-read`) and verify fresh samples, logs or `am-read.wanbrain.com` reads before revoking the previous token.
 3. Review the [project brief](project-brief.md) against current traffic, retention and budget. Historical sizing assumptions are in the [original design](archive/monitoring-plan-v2.md).
 4. **Runner pool GitHub PAT** — rotate `pool-status/secrets/github_token` two weeks before its 1-year expiry (see [Runner pool GitHub PAT](#runner-pool-github-pat-pool-statussecretsgithub_token) below).
 
@@ -59,7 +59,7 @@ scripts/central-deploy --dry-run --expect "$TARGET" &&
   scripts/central-deploy --expect "$TARGET"
 ```
 
-The deploy checks the fetched tip, validates before fast-forwarding and verifies the affected services before recording the SHA. A second deploy (including a dry run) stops before fetching while the checkout is locked. If it reports paths requiring manual recreation, follow the service procedure before using `--manual-applied`. For new services use [the container procedure](#deploy-a-commit-that-adds-a-container). For major upgrades use the [Grafana](../runbooks/grafana-upgrade.md) or [Alertmanager](../runbooks/alertmanager-upgrade.md) runbook. Deploy Alloy separately on each applicable host.
+The deploy checks the fetched tip, validates before fast-forwarding and verifies the affected services before recording the SHA. A second deploy (including a dry run) stops before fetching while the checkout is locked. If it reports paths requiring manual recreation, follow the service procedure before using `--manual-applied`. For `cloudflared` ingress changes (such as `am-read.wanbrain.com`) use [the cloudflared ingress procedure](#deploy-a-cloudflared-ingress-change). For new services use [the container procedure](#deploy-a-commit-that-adds-a-container). For major upgrades use the [Grafana](../runbooks/grafana-upgrade.md) or [Alertmanager](../runbooks/alertmanager-upgrade.md) runbook. Deploy Alloy separately on each applicable host.
 
 ### Manual deployment of a reviewed SHA
 
@@ -442,6 +442,104 @@ The tunnel runs a single replica, so the restart drops connections for a few sec
 
 **Rollback:** set the `cloudflared` image back to the previous pin in `docker-compose.yml` (review the revert and follow the same [pinned checkout and acceptance procedure](#manual-deployment-of-a-reviewed-sha) with its own SHA), then `sudo docker compose pull cloudflared && sudo docker compose up -d cloudflared` and repeat steps 3-5.
 
+### Deploy a cloudflared ingress change
+
+Use this when a reviewed commit changes `cloudflared/config.yml` (for example exposing `am-read.wanbrain.com -> http://alertmanager:9093` for M1 Intake polling). `alertmanager` stays bound to `127.0.0.1:9093`; do not publish its port or modify `alertmanager/alertmanager.yml`.
+
+Both `cloudflared/config.yml` and `docker-compose.yml` are manual paths in `scripts/central-deploy`, which refuses automatic apply until `cloudflared` is updated by hand and the commit is attested with `--manual-applied`.
+
+**Cloudflare prerequisites (manual, by Wan) — must finish BEFORE deploying `cloudflared`.** Do not deploy the new ingress until all four items below are active, so Alertmanager is never reachable without Access and WAF protection (step-by-step UI instructions are in [`cloudflared/README.md`](../cloudflared/README.md#alertmanager-唯讀入口am-readwanbraincom)):
+
+1. **Service Token `skyeye-intake-read`:** create in Zero Trust → Access → Service Auth → Service Tokens, store in 1Password, and write directly on M1 to a mode `0600` file outside Git (for example `~/.config/skyeye/am-read-token.env` inside a mode `0700` directory). Never send token values, client IDs or account IDs through agent chat, Git or command-line arguments.
+2. **Access Application (`SkyEye Alertmanager read`):** Self-hosted application for `am-read.wanbrain.com` (no path), with a **Service Auth policy only** matching `skyeye-intake-read`. Do not add browser `Allow`/Google/OTP policies (unauthenticated requests must return `403`, not `302`) and do not mix push tokens with `skyeye-intake-read`.
+3. **WAF Custom Rule (`wanbrain.com` zone → Security → Security rules, Action `Block`):** allow only `GET /api/v2/alerts`.
+   - Preferred standalone rule `skyeye-am-read-only` (when the Free plan 5-rule quota has a free slot):
+     ```text
+     (http.host eq "am-read.wanbrain.com" and not (http.request.method eq "GET" and http.request.uri.path eq "/api/v2/alerts"))
+     ```
+   - Fallback when the Free plan custom-rule limit is full — append with `or` to `skyeye-push-write-only`:
+     ```text
+     (http.host eq "prom-push.wanbrain.com" and not (http.request.method eq "POST" and http.request.uri.path eq "/api/v1/write"))
+     or
+     (http.host eq "loki-push.wanbrain.com" and not (http.request.method eq "POST" and http.request.uri.path eq "/loki/api/v1/push"))
+     or
+     (http.host eq "am-read.wanbrain.com" and not (http.request.method eq "GET" and http.request.uri.path eq "/api/v2/alerts"))
+     ```
+4. **DNS route:** run `cloudflared tunnel route dns skyeye-monitoring-prod am-read.wanbrain.com` and confirm the record is **Proxied**.
+
+#### Central deployment on `monitoring-prod`
+
+`cloudflared` runs a single replica, so recreating or restarting it briefly interrupts `grafana.wanbrain.com`, `prom-push.wanbrain.com` and `loki-push.wanbrain.com` for a few seconds. Alloy remote-write and Loki push retry automatically.
+
+1. Confirm all four Cloudflare prerequisites above are complete, then run the [manual SHA preflight and pinned fast-forward](#manual-deployment-of-a-reviewed-sha):
+   ```bash
+   cd /home/ubuntu/SkyEye
+   # After preflight verifies APPLIED, HEAD and origin/master == TARGET:
+   git merge --ff-only "$TARGET"
+   sudo docker compose config --quiet
+   sudo docker compose port alertmanager 9093   # must print 127.0.0.1:9093
+   ```
+2. Apply the change to `cloudflared`. When `docker-compose.yml` also changes (for example `depends_on`), `up -d cloudflared` recreates the container. If a commit edits only `cloudflared/config.yml`, use `--force-recreate` rather than plain `restart`: `./cloudflared/config.yml` is a single-file bind mount, so a plain `restart` can keep mounting the pre-merge inode:
+   ```bash
+   sudo docker compose up -d cloudflared
+   # For a cloudflared/config.yml-only commit (no docker-compose.yml change):
+   # sudo docker compose up -d --force-recreate cloudflared
+   ```
+3. Confirm the tunnel re-registered cleanly and existing entry points still work:
+   ```bash
+   sudo docker compose ps alertmanager cloudflared
+   sudo docker compose logs --tail=30 cloudflared   # expect "Registered tunnel connection", no ingress errors
+   ```
+   Confirm `skyeye-monitoring-prod` is **Healthy** in Cloudflare Zero Trust → Networks → Tunnels, https://grafana.wanbrain.com loads, and remote agent freshness stays current on Overview.
+
+#### Post-deploy verification (`am-read.wanbrain.com`)
+
+Run all five checks from M1 using the mode `0600` credential file (the helper passes headers to `curl` on stdin so secrets never enter `ps` argv):
+
+```bash
+TOKEN_FILE=~/.config/skyeye/am-read-token.env
+am_curl() {
+  [ -r "$TOKEN_FILE" ] || { echo "missing token file: $TOKEN_FILE" >&2; return 1; }
+  (
+    set -eu
+    . "$TOKEN_FILE"
+    : "${CF_ACCESS_CLIENT_ID:?}" "${CF_ACCESS_CLIENT_SECRET:?}"
+    printf 'header = "CF-Access-Client-Id: %s"\nheader = "CF-Access-Client-Secret: %s"\n' \
+      "$CF_ACCESS_CLIENT_ID" "$CF_ACCESS_CLIENT_SECRET"
+  ) | curl --config - "$@"
+}
+
+# 1. With token: GET /api/v2/alerts -> 200 and a valid JSON array
+am_curl -sS -w '\nHTTP %{http_code}\n' https://am-read.wanbrain.com/api/v2/alerts | tail -n 1
+am_curl -fsS https://am-read.wanbrain.com/api/v2/alerts | jq -e 'type == "array"'
+
+# 2. Without token: GET /api/v2/alerts -> 403 (Cloudflare Access deny; must not be 302 or 200)
+curl -i -sS https://am-read.wanbrain.com/api/v2/alerts | head -n 20
+
+# 3. With token: POST /api/v2/silences -> 403 (blocked by Cloudflare WAF)
+am_curl -i -sS -X POST -H 'Content-Type: application/json' -d '{}' \
+  https://am-read.wanbrain.com/api/v2/silences | head -n 20
+
+# 4. With token: POST /api/v2/alerts -> 403 (blocked by Cloudflare WAF)
+am_curl -i -sS -X POST -H 'Content-Type: application/json' -d '[]' \
+  https://am-read.wanbrain.com/api/v2/alerts | head -n 20
+
+# 5. With token: GET /api/v2/status -> 403 (blocked by Cloudflare WAF)
+am_curl -i -sS https://am-read.wanbrain.com/api/v2/status | head -n 20
+```
+
+Confirm in Cloudflare Dashboard → **Security → Events** that checks 3, 4 and 5 matched the WAF rule (`skyeye-am-read-only` or the combined `skyeye-push-write-only` rule) and returned a Cloudflare block page rather than an Alertmanager response. If any of checks 3-5 returns `200`, `400` or `422`, stop immediately, revoke `skyeye-intake-read` (or disable the Access application), and fix the WAF expression before continuing.
+
+Once all five checks and every other service affected by the reviewed range pass, record `TARGET`:
+
+```bash
+cd /home/ubuntu/SkyEye
+scripts/central-deploy --dry-run --manual-applied "$TARGET"
+scripts/central-deploy --manual-applied "$TARGET"
+```
+
+**Rollback:** for an immediate cutoff, revoke `skyeye-intake-read` in Cloudflare Zero Trust (or disable the `SkyEye Alertmanager read` Access application / remove the `am-read.wanbrain.com` DNS CNAME). If the WAF clause was merged into `skyeye-push-write-only`, remove **only** the `am-read.wanbrain.com` clause—never disable the whole rule, or `prom-push.wanbrain.com` and `loki-push.wanbrain.com` lose write-only protection. Then merge a reviewed revert PR for `cloudflared/config.yml` and `docker-compose.yml`, recreate `cloudflared` with `sudo docker compose up -d --force-recreate cloudflared`, and record the revert SHA with `scripts/central-deploy --manual-applied "$TARGET"`.
+
 ### Deploy a commit that adds a container
 
 Apply the [manual SHA preflight](#manual-deployment-of-a-reviewed-sha) to the entire range before using this service example. Each example assumes every service affected by the reviewed range has passed its own checks before the SHA is recorded.
@@ -686,6 +784,28 @@ Inventory the hosts assigned to the credential being rotated. General Linux host
 - Trading: macOS reads its host’s `config.env`. On Linux, rotate the credentials in the base Alloy configuration that defines `loki.write.central` and `prometheus.remote_write.central`. The Trading fragments forward to those receivers. Preserve every existing journal, scrape and Trading mapping. [Trading handoff](trading-new-server-handoff.md#rotation-revocation-and-retirement)
 
 Before revocation, account for **every host assigned the old credential**. For each host still sending data, confirm successful Access requests by its running Alloy with the replacement token on **every push application that host uses**. Match those requests to fresh data from its configured sources. Trading hosts need evidence for both metrics and logs, including co-located sources. Keep the old credential valid while any consumer still uses it or its cutover is unverified. Retiring one host releases only that host’s use of a shared token.
+
+### CF Access Service Token (`skyeye-intake-read`)
+
+Dedicated read-only Service Token for M1 Intake polling `https://am-read.wanbrain.com/api/v2/alerts`. Authorized **only** on `SkyEye Alertmanager read` (never shared with push hosts).
+
+- **Storage:** kept only in 1Password and in a mode `0600` file inside a mode `0700` directory outside any Git checkout on M1 (for example `~/.config/skyeye/am-read-token.env`). Written directly by Wan; never passed through agent chat, Git, logs or command-line arguments.
+- **Cadence:** rotate every 180 days or 2 weeks before expiry, or immediately on suspected leak. Cloudflare's **Refresh** button only extends the expiry of the same secret; rotating the secret requires creating a new Service Token.
+
+**Zero-downtime rotation:**
+
+1. In Cloudflare Zero Trust → **Access → Service Auth → Service Tokens**, create a new Service Token (for example `skyeye-intake-read-YYYYMM`) and save its Client ID and Client Secret in 1Password.
+2. In **Access → Applications → `SkyEye Alertmanager read` → Policies → `allow-skyeye-intake-read`**, add the new Service Token alongside the old one (keep the old token authorized until M1 cutover succeeds).
+3. On M1, atomically replace the mode `0600` credential file under `umask 077` using the stdin read snippet in [`cloudflared/README.md`](../cloudflared/README.md#1-建立-service-token-並存到-m1mode-0600), verify permissions stay `-rw-------`, and restart or reload the M1 Intake poller if it caches credentials in memory.
+4. From M1, run check 1 in [Post-deploy verification](#post-deploy-verification-am-readwanbraincom) (`GET https://am-read.wanbrain.com/api/v2/alerts` → `200`, JSON array) and confirm in Zero Trust → **Logs → Access** that requests authenticate with the new token.
+5. Only after step 4 succeeds: remove the old Service Token from `allow-skyeye-intake-read` and revoke/delete it under **Access → Service Auth → Service Tokens**. Confirm M1 keeps getting `200` and a request with the old token returns `403`. Update the expiry reminder.
+
+**Immediate revocation (suspected leak or retirement):**
+
+1. Immediately revoke/delete `skyeye-intake-read` in Cloudflare Zero Trust → **Access → Service Auth → Service Tokens** and remove it from `allow-skyeye-intake-read`.
+2. Confirm `GET https://am-read.wanbrain.com/api/v2/alerts` with the revoked token returns `403`.
+3. Inspect Cloudflare Zero Trust **Access Logs** and zone **Security → Events** for unexpected source IPs or blocked write attempts (WAF limits the endpoint to `GET /api/v2/alerts`, preventing silence creation or alert injection, though active alert payloads may have been read).
+4. Delete the compromised file on M1 (`rm -f`). Either provision a replacement token via the rotation steps above and re-run all five verification checks, or retire the endpoint via the rollback steps in [Deploy a cloudflared ingress change](#deploy-a-cloudflared-ingress-change).
 
 ### Grafana admin password
 

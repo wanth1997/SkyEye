@@ -18,5 +18,8 @@ ingress:
   - hostname: loki-push.wanbrain.com
     service: http://loki:3100
 
+  - hostname: am-read.wanbrain.com
+    service: http://alertmanager:9093
+
   # Catch-all: anything else → 404
   - service: http_status:404
