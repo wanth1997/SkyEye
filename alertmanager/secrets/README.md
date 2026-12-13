@@ -9,11 +9,11 @@ Alertmanager 啟動時讀取這裡的檔案作為 credential。
 | 檔名 | 內容 | 建立時機 |
 |---|---|---|
 | `tg_token` | Telegram bot token（一整串，無換行） | Phase 0-A |
-| `smtp_password` | SMTP 密碼或 API key | 填 SMTP 值時，見下方 |
-| `email-addresses.tmpl` | High 告警 email 的收件者與寄件者 | 填 SMTP 值時，見下方 |
+| `smtp_password` | SMTP 密碼或 API key | **目前不放**（D14 決定只用 Telegram、不再規劃 email；待 D19 一併移除 `email-high` 路由） |
+| `email-addresses.tmpl` | High 告警 email 的收件者與寄件者 | **目前不放**（同上） |
 | `deadman_url` | 外部 heartbeat 服務的 ping URL（一行） | `SkyEyeWatchdog` 部署、且 Alertmanager ≥ v0.28.0 之後，見下方 |
 
-`smtp_password` 和 `email-addresses.tmpl` 要等 email route 那次部署完成後才能放，否則舊版 `scripts/central-deploy` 會拒絕部署。完整順序見 [`runbooks/trading-alert-promotion.md`](../../runbooks/trading-alert-promotion.md)。
+**目前不需要放 `smtp_password` 與 `email-addresses.tmpl`。** D14（2026-12-13）已決定 High 告警只走 Telegram、不再規劃 email，休眠的 `email-high` 路由仍保留於設定中且不會寄信，待 D19 一併移除。若日後真的要啟用，這兩個檔案須在 email route 部署完成後才放，否則舊版 `scripts/central-deploy` 會拒絕部署；完整順序見 [`runbooks/trading-alert-promotion.md`](../../runbooks/trading-alert-promotion.md)。
 
 **`deadman_url` 只能在執行中的 Alertmanager ≥ v0.28.0 時放。** 先跑 `sudo docker compose exec -T alertmanager alertmanager --version`，低於 0.28.0 就停止。在 v0.27.0 上，`url_file` webhook 收到 ping 端點的非 2xx 回應（例如 404、503）會 nil pointer panic，整個 Alertmanager 退出，Telegram 與 email 一起停；上游修正是 [prometheus/alertmanager#3800](https://github.com/prometheus/alertmanager/pull/3800)，收錄於 v0.28.0。Repo 現在釘 v0.34.2，production 照 [`runbooks/alertmanager-upgrade.md`](../../runbooks/alertmanager-upgrade.md) 升級後才會通過這個檢查。
 

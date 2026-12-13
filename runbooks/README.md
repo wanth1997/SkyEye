@@ -43,7 +43,7 @@ Update this table when adding or changing a rule’s runbook annotation. Other f
 
 ## Procedures
 
-- [`trading-alert-promotion.md`](./trading-alert-promotion.md) — Trading silence rule, SMTP fill-in, real canary and the promotion checklist.
+- [`trading-alert-promotion.md`](./trading-alert-promotion.md) — Trading silence rule, real canary, promotion checklist, and dormant SMTP fill-in steps (email skipped per D14).
 - [`windows-host-onboarding.md`](./windows-host-onboarding.md) — Windows host: pinned Alloy, token placement, Check, elevated Install, central verification, rollback, uninstall, adding a runner.
 - [`alertmanager-upgrade.md`](./alertmanager-upgrade.md) — Manual Alertmanager image upgrade (v0.27.0 → v0.34.2): pre-pull, `up -d`, `--manual-applied`, post-checks and rollback.
 - [`grafana-upgrade.md`](./grafana-upgrade.md) — Manual Grafana major upgrade (11.2.0 → 12.4.15): pre-checks, `grafana_data` backup, offline migration rehearsal, `up -d`, post-checks and backup-restore rollback.
