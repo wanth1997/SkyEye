@@ -145,4 +145,4 @@ sum by (reason) (rate(loki_write_dropped_entries_total{job="integrations/self", 
 
 只有 log 被丟而 metrics 正常：通常是 Loki 那個 Access application 沒有納入這台主機的 token，或 Loki 拒收（看 `reason`）。兩邊都失敗時告警本身也送不出來，會由 `WindowsHostStale` 接手。主機端的細節在 Application log 裡來源為 `Alloy` 的事件。
 
-**升級出 shadow：** 依 AGENTS.md，要先有 shadow 觀察與一次真實 canary。改 `notification_mode` 的同一個 commit 必須一起改 `tests/windows/test-windows-central.sh`（它要求 Windows 告警都在 shadow）與 rule test。Email 路由的啟用見 [`trading-alert-promotion.md`](./trading-alert-promotion.md)。
+**升級出 shadow：** 依 AGENTS.md，要先有 shadow 觀察與一次真實 canary。改 `notification_mode` 的同一個 commit 必須一起改 `tests/windows/test-windows-central.sh`（它要求 Windows 告警都在 shadow）與 rule test。High 告警只走 Telegram（D14 已決定不再規劃 email）；canary 與升級流程見 [`trading-alert-promotion.md`](./trading-alert-promotion.md)（其中 email 步驟暫不執行）。

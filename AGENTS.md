@@ -2,7 +2,7 @@
 
 ## 專案是什麼
 
-SkyEye 是 wanbrain 各產品共用的自架監控平台。它集中接收遠端主機的 metrics 與已去識別化 logs，透過 Grafana 顯示，並由 Alertmanager 將告警送往 Telegram。Email 路由已 merge 但仍休眠，目前不會寄信。
+SkyEye 是 wanbrain 各產品共用的自架監控平台。它集中接收遠端主機的 metrics 與已去識別化 logs，透過 Grafana 顯示，並由 Alertmanager 將告警送往 Telegram。High 告警只走 Telegram、不再規劃 email；`email-high` 休眠路由仍在設定裡但不會收到告警，待 D19 一併移除。
 
 ## 架構速覽
 
@@ -11,7 +11,7 @@ SkyEye 是 wanbrain 各產品共用的自架監控平台。它集中接收遠端
 - Windows 主機用 `agents/alloy/windows/` 的 PowerShell 安裝器，每台有自己專屬的 Access token（檔案在 `C:\ProgramData\SkyEye\secrets\`），series 是 `job="integrations/windows"`。流程見 `runbooks/windows-host-onboarding.md`。
 - Prometheus rules 位於 `prometheus/rules/`；Loki ruler 目前使用單一 tenant directory `/loki/rules/fake/`。
 - Grafana dashboard 由 `grafana/dashboards/` 的 JSON provisioning，datasource UID 固定為 `prometheus`、`loki`、`alertmanager`。
-- 一般 High 告警送 Telegram。帶有 `notification_mode="shadow"` 的告警會進入 `shadow-null`。已決定補 email，`email-high` 休眠路由已 merge，但它只收 `notification_mode="page"`，目前沒有這種告警，`alertmanager.yml` 的 SMTP 也還是 `example.invalid` placeholder，所以不會寄信。啟用流程見 `runbooks/trading-alert-promotion.md`。外部死人開關 `SkyEyeWatchdog` 另走獨立 `deadman-external` webhook（`runbooks/skyeye-watchdog.md`）。
+- 一般 High 告警只送 Telegram。帶有 `notification_mode="shadow"` 的告警會進入 `shadow-null`。D14（2026-12-13）決定只用 Telegram，不補 email；`email-high` 休眠路由仍在設定裡但不會收到告警（只收 `notification_mode="page"`，目前沒有這種告警，`alertmanager.yml` 的 SMTP 也還是 `example.invalid` placeholder，不會寄信），待 D19 一併移除（Trading 升級與 canary 流程見 `runbooks/trading-alert-promotion.md`）。外部死人開關 `SkyEyeWatchdog` 另走獨立 `deadman-external` webhook（`runbooks/skyeye-watchdog.md`）。
 - 新告警必須先用 shadow routing 驗證，不能未經 canary 直接 paging。
 
 ## 驗證命令
