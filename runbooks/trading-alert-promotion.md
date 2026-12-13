@@ -4,10 +4,12 @@
 
 只有這三條可以是 `page`，其他 Trading 告警一律 `shadow`，由 `scripts/trading-target check-alert-modes` 檢查。
 
+> **2026-12-13（D14）狀態更新：** High 告警已決定只用 Telegram、不再規劃 email。**步驟 B（填 SMTP 值）與步驟 C（真實 canary）中的 email 部分因 D14 暫不執行**；Silence 規則與 Telegram 部分照舊。休眠的 `email-high` 路由與 SMTP placeholder 暫保留於 `alertmanager.yml`（不會寄信），待 D19 決定 `page` 告警送法時一併移除，並於屆時清理本文的 email 步驟。
+
 | 步驟 | 內容 | 開始前要有 |
 |---|---|---|
-| B | 填 SMTP 值 | email route 的 PR 已部署，Wan 已提供值 |
-| C | 真實 canary | B 完成，Wan 核准 |
+| B | 填 SMTP 值（因 D14 暫不執行） | email route 的 PR 已部署，Wan 已提供值 |
+| C | 真實 canary（email 部分因 D14 暫不執行，Telegram 照舊） | Wan 核准（不啟用 email 時無須先執行 B） |
 | D | 切換 PR | C 通過，Wan 核准 |
 
 下面的指令都在 `/home/ubuntu/SkyEye` 執行：

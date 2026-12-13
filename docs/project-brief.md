@@ -16,7 +16,7 @@
 
 - 中央版本以 [Compose](../docker-compose.yml) 與 [Prometheus scrape jobs](../prometheus/prometheus.yml) 為準。要判斷某台主機已套用哪個 commit，在該 checkout 用 `scripts/central-deploy --status` 核對。Grafana 與 Alertmanager 升級另有[操作程序](../runbooks/README.md#procedures)。
 - 2026-12-02 的紀錄列出 runner pool 已完成 shadow 觀察並測過 Telegram 路由。Git 內四條規則已升級，另七條保留 shadow。同次觀察發現外部死人開關尚缺 webhook 網址；接通後須以外部收到 ping 為驗收。[工作記錄](work-log.md)；[runner pool runbook](../runbooks/runner-pool-offline.md)；[watchdog runbook](../runbooks/skyeye-watchdog.md)。
-- 通知由 Alertmanager 先判斷 watchdog 與 shadow。一般 High 送 Telegram，`email-high` 只收 High 且 `notification_mode="page"` 的告警。目前規則沒有這個組合，SMTP 仍是 placeholder。
+- 通知由 Alertmanager 先判斷 watchdog 與 shadow。High 告警只送 Telegram；D14（2026-12-13）已決定不補 email。休眠的 `email-high` 路由仍在設定裡（只收 High 且 `notification_mode="page"`，目前規則沒有這個組合，SMTP 仍是 placeholder），不會收到告警也不會寄信，待 D19 一併移除。
 - 備份：2026-11-03 的盤點記錄連續 59 天上傳成功，當時尚無 production 還原紀錄。新版腳本只在本機 Colima 演練過，其中 `aws` 是 fake，真實 S3 未驗證。
 - Mac mini `server_id` 更名已於 2026-11-01 完成。時窗 13:31:29Z–15:31:29Z 排除於 Trading shadow/canary 證據之外，紀錄見[更名與執行紀錄](archive/trading-serverid-cutover-macmini-m2.md#執行紀錄)。
 - 中央監控棧、Cloudflare ingress、Telegram routing、host/app/business rules 與多個產品 dashboard 已投入使用。
@@ -44,13 +44,13 @@
 - Owner 已核准：TQ human foreground launch、`real_pnl_usdt` primary PNL、development/production target IDs、Trading runtime contract 修改，以及 operator-only Grafana access。
 - 新增告警一律先帶 `notification_mode="shadow"`，通過 canary review 後才可移除 shadow routing。
 - 2026-10-31（D14）production Mac mini 的 `server_id` 真正更名為 `macmini-m2`，不以 Grafana display mapping 處理；Dashboard 不加雙名過渡查詢。Cutover 程序見[封存手冊](archive/trading-serverid-cutover-macmini-m2.md)。原本決定舊資料留到 retention 到期，2026-11-02 改為刪除 Prometheus 的舊名資料；Loki 舊 streams 仍留到 720h retention 到期，日期早於 2026-11-02 的 S3 備份也還含舊名資料。
-- 2026-11-05 決定 High 告警補上 email 當第二條路徑，先用休眠路由，真實 canary 通過後才啟用。同日決定中央部署後，先把 `TradingCriticalSafetyState`、`TradingProcessDown`、`TradingRiskStopped` 升級為 `page`，source 先升，真實 canary 要另外核准。
+- 2026-11-05 原本決定 High 告警補上 email 當第二條路徑，先用休眠路由，真實 canary 通過後才啟用；2026-12-13（D14）改為 High 告警只用 Telegram、不再規劃 email，休眠 `email-high` 路由與 SMTP placeholder 暫留於設定中（不會寄信），待 D19 決定 `page` 告警送法時一併移除。2026-11-05 同日決定中央部署後，先把 `TradingCriticalSafetyState`、`TradingProcessDown`、`TradingRiskStopped` 升級為 `page`，source 先升，真實 canary 要另外核准。
 
 ## 待辦 / 下一步
 
 - 中央或主機 rollout 前，先核對 applied SHA、實際版本與服務，再依[維運手冊](operations.md)選擇升級步驟。新版備份的 production 驗收須對實際世代完成 `fetch`、`verify` 並記錄耗時。
 - 2026-11-23 已記錄 PROD02 套用一般 log scrub 與共用主機的 per-target scrape，並保留原有四個 app endpoints。同日亦核對 Trading01 與 Mac mini 已有先前版本的 probe、時間修正與 Trading scrub；後續版本依各次主機 rollout 紀錄判讀。[工作記錄](work-log.md)
-- 依 [Trading 告警升級程序](../runbooks/trading-alert-promotion.md)填 SMTP、執行真實 canary，再決定三條告警的通知模式。
+- 依 [Trading 告警升級程序](../runbooks/trading-alert-promotion.md)執行 Telegram 真實 canary，再決定三條告警的通知模式（步驟 B 的 SMTP 填值因 D14 改為只用 Telegram 暫不執行）。
 - 依 `prometheus/rules/trading-targets.yml` 中的 targets 觀察 shadow alerts。
 - 設定 Cloudflare service token 到期通知，並在到期前完成可獨立回復的 rotation。
 - 觀察 LinkCourt 付款 shadow 告警，完成 canary review 後另案決定是否啟用通知。

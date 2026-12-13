@@ -62,7 +62,7 @@
 | [Trading 程序](../runbooks/trading-process-down.md) | 核對缺少、重複或意外出現的策略程序。 |
 | [Trading 安全與執行事件](../runbooks/trading-critical-safety-state.md) | 檢查風控、binding、sidecar 與 Loki 執行事件。 |
 | [Trading 遙測](../runbooks/trading-telemetry-missing.md) | 檢查 probe 時間、來源時鐘與損益歷史 builder。 |
-| [Trading 告警升級](../runbooks/trading-alert-promotion.md) | 管理 shadow、silence、SMTP canary 與 paging。 |
+| [Trading 告警升級](../runbooks/trading-alert-promotion.md) | 管理 shadow、silence、真實 canary 與 paging（email／SMTP 步驟因 D14 暫不執行）。 |
 | [Alertmanager 升級](../runbooks/alertmanager-upgrade.md) | 執行指定版本的升級、通知驗收及回復。 |
 | [Grafana 升級](../runbooks/grafana-upgrade.md) | 執行資料庫備份、migration 彩排、上線驗收及回復。 |
 

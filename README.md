@@ -22,7 +22,7 @@ SkyEye collects host and application metrics and source-scrubbed logs for wanbra
 
 [Prometheus rules](prometheus/rules/) cover system, app, business, heartbeat, backup, stack, Windows, Trading and runner pool signals. The [Loki ruler](loki/rules/fake/) evaluates Trading and ZenIncome log alerts. Use the alert name in the [runbook index](runbooks/README.md). Telegram includes a runbook link when the receiver template and alert annotations supply one.
 
-The [Alertmanager route tree](alertmanager/alertmanager.yml) sends `SkyEyeWatchdog` to its external webhook and `notification_mode="shadow"` to `shadow-null`. Other High alerts notify Telegram around the clock, Medium alerts normally notify silently from 09:00 to 21:00 Asia/Taipei, and Low alerts repeat silently every 24 hours. The email route requires both High severity and `notification_mode="page"`. Its SMTP settings are placeholders. Runner pool exceptions and their promotion status are in the [pool runbook](runbooks/runner-pool-offline.md).
+The [Alertmanager route tree](alertmanager/alertmanager.yml) sends `SkyEyeWatchdog` to its external webhook and `notification_mode="shadow"` to `shadow-null`. High alerts notify Telegram only (around the clock), Medium alerts normally notify silently from 09:00 to 21:00 Asia/Taipei, and Low alerts repeat silently every 24 hours. Email notifications are no longer planned (decided 2026-12-13, D14): the dormant `email-high` route (requiring both High severity and `notification_mode="page"`) and its placeholder SMTP settings remain in config without sending mail until removed alongside D19. Runner pool exceptions and their promotion status are in the [pool runbook](runbooks/runner-pool-offline.md).
 
 Open Grafana Overview for the daily check, Hosts for machine and pool health, and the product folders for service or strategy detail. The [dashboard guide](docs/grafana-conventions.md) lists the provisioned dashboards and their stable UIDs.
 
@@ -34,7 +34,7 @@ Edit the provisioned files in Git. For a reviewed central change, follow the [de
 
 | Phase | What it added |
 |---|---|
-| 1 | Central stack up (Prom / Loki / Grafana / AM / cloudflared). Telegram A+C routing (email route remains dormant placeholder). CF Access SSO. S3 backing store for logs. |
+| 1 | Central stack up (Prom / Loki / Grafana / AM / cloudflared). Telegram A+C routing (dormant email route placeholder; High alerts are Telegram-only). CF Access SSO. S3 backing store for logs. |
 | 2A | Alloy on PPClub — journald + PII scrub → central Loki |
 | 2B | Alloy node_exporter → central Prom |
 | 2C | [Original FastAPI instrumentation](docs/archive/phase-2c-ppclub-changes.md) → central Prometheus |
