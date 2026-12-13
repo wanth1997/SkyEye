@@ -402,16 +402,16 @@ On a rebuilt host the same steps apply: `docker compose up -d` has already start
    done
    ```
    On a blank disk, Grafana’s users, org roles and service accounts need recovery too. Restore the Grafana database or volume from an approved backup matching the deployed version, if available. If the operator lacks Admin after sign-in, follow [Admin recovery](#locked-out). Recover the Viewer token file separately from its approved store or [create a Viewer service account token](#one-time-setup-for-scriptscentral-deploy) once Grafana starts. A Grafana database backup contains token hashes. After bootstrap, log out and back in for membership of the Docker group, or use `sudo` for Docker commands in the current session. [Bootstrap script](../scripts/bootstrap-monitoring-ec2.sh)
-5. Start the configured stack with `docker compose up -d`, then verify each populated secret is readable inside the Alertmanager container:
+5. Before starting the stack (`cloudflared` serves `cloudflared/config.yml`, including `am-read.wanbrain.com`, and existing DNS may already point to the tunnel), confirm all Cloudflare prerequisites in [Deploy a cloudflared ingress change](#deploy-a-cloudflared-ingress-change) are active (`SkyEye Alertmanager read` Access application with Service Auth policy only, the authorized Intake token, and the read-only WAF rule `skyeye-am-read-only` or merged `skyeye-push-write-only` clause). Then start the configured stack with `docker compose up -d` and verify each populated secret is readable inside the Alertmanager container:
    ```bash
    for f in tg_token smtp_password email-addresses.tmpl deadman_url; do
      [ -f "alertmanager/secrets/$f" ] || continue
      sudo docker compose exec -T alertmanager test -r "/etc/alertmanager/secrets/$f" && echo "$f: readable"
    done
    ```
-6. `cloudflared tunnel route dns skyeye-monitoring-prod <hostnames>` — re-point DNS (if tunnel UUID is the same, DNS may still be valid — skip if so).
+6. `cloudflared tunnel route dns skyeye-monitoring-prod <hostnames>` — re-point DNS (if tunnel UUID is the same, DNS may still be valid — skip if so). Only route `am-read.wanbrain.com` after confirming its Access and WAF rules from step 5 are active.
 7. Restore Prometheus data from latest S3 snapshot (see above). With the tool, use `switch <id> --yes`. Step 5 started Prometheus, so `_data` is not empty and `--fresh` would be refused. The new host's own data stays as `_data.pre-restore-*`.
-8. Verify via Grafana Overview. Sign in through Access and confirm the operator’s org role is Admin. Using the deployment token as Viewer, read `/api/dashboards/uid/overview-all` and check the returned `dashboard.uid` is `overview-all` (see the [Viewer checks](#deploying-the-switch-from-the-header-proxy)). After restore acceptance, install the nightly backup cron with `sudo scripts/install-prometheus-backup-cron.sh`.
+8. Verify via Grafana Overview. Sign in through Access and confirm the operator’s org role is Admin. Using the deployment token as Viewer, read `/api/dashboards/uid/overview-all` and check the returned `dashboard.uid` is `overview-all` (see the [Viewer checks](#deploying-the-switch-from-the-header-proxy)). From M1, re-run all five checks in [Post-deploy verification (`am-read.wanbrain.com`)](#post-deploy-verification-am-readwanbraincom). After restore acceptance, install the nightly backup cron with `sudo scripts/install-prometheus-backup-cron.sh`.
 
 Estimated recovery: the 45-60 minutes from cold start written here earlier predates the full read in step 7, which takes about 1-4 hours by itself. Neither number has been measured.
 
@@ -450,8 +450,8 @@ Both `cloudflared/config.yml` and `docker-compose.yml` are manual paths in `scri
 
 **Cloudflare prerequisites (manual, by Wan) — must finish BEFORE deploying `cloudflared`.** Do not deploy the new ingress until all four items below are active, so Alertmanager is never reachable without Access and WAF protection (step-by-step UI instructions are in [`cloudflared/README.md`](../cloudflared/README.md#alertmanager-唯讀入口am-readwanbraincom)):
 
-1. **Service Token `skyeye-intake-read`:** create in Zero Trust → Access → Service Auth → Service Tokens, store in 1Password, and write directly on M1 to a mode `0600` file outside Git (for example `~/.config/skyeye/am-read-token.env` inside a mode `0700` directory). Never send token values, client IDs or account IDs through agent chat, Git or command-line arguments.
-2. **Access Application (`SkyEye Alertmanager read`):** Self-hosted application for `am-read.wanbrain.com` (no path), with a **Service Auth policy only** matching `skyeye-intake-read`. Do not add browser `Allow`/Google/OTP policies (unauthenticated requests must return `403`, not `302`) and do not mix push tokens with `skyeye-intake-read`.
+1. **Service Token `skyeye-intake-read`:** create in Zero Trust → **Access controls → Service credentials → Service Tokens**, and write directly on M1 to a mode `0600` file outside Git (for example `~/.config/skyeye/am-read-token.env` inside a mode `0700` directory). Keep this token **only** on M1 (do not copy it to 1Password or any other store; external reminders record only the token name and expiry date). Never send token values, client IDs or account IDs through agent chat, Git or command-line arguments.
+2. **Access Application (`SkyEye Alertmanager read`):** in Zero Trust → **Access controls → Applications**, create a Self-hosted application for `am-read.wanbrain.com` (no path), with a **Service Auth policy only** matching `skyeye-intake-read`. Do not add browser `Allow`/Google/OTP policies (unauthenticated requests must return `403`, not `302`) and do not mix push tokens with `skyeye-intake-read`.
 3. **WAF Custom Rule (`wanbrain.com` zone → Security → Security rules, Action `Block`):** allow only `GET /api/v2/alerts`.
    - Preferred standalone rule `skyeye-am-read-only` (when the Free plan 5-rule quota has a free slot):
      ```text
@@ -471,26 +471,25 @@ Both `cloudflared/config.yml` and `docker-compose.yml` are manual paths in `scri
 
 `cloudflared` runs a single replica, so recreating or restarting it briefly interrupts `grafana.wanbrain.com`, `prom-push.wanbrain.com` and `loki-push.wanbrain.com` for a few seconds. Alloy remote-write and Loki push retry automatically.
 
-1. Confirm all four Cloudflare prerequisites above are complete, then run the [manual SHA preflight and pinned fast-forward](#manual-deployment-of-a-reviewed-sha):
+1. Confirm all four Cloudflare prerequisites above are complete, then run the [manual SHA preflight and pinned fast-forward](#manual-deployment-of-a-reviewed-sha) and verify that `cloudflared`'s dependent services are already running:
    ```bash
    cd /home/ubuntu/SkyEye
    # After preflight verifies APPLIED, HEAD and origin/master == TARGET:
    git merge --ff-only "$TARGET"
    sudo docker compose config --quiet
-   sudo docker compose port alertmanager 9093   # must print 127.0.0.1:9093
+   sudo docker compose ps grafana prometheus loki alertmanager   # all four must be running
+   sudo docker compose port alertmanager 9093                   # must print 127.0.0.1:9093
    ```
-2. Apply the change to `cloudflared`. When `docker-compose.yml` also changes (for example `depends_on`), `up -d cloudflared` recreates the container. If a commit edits only `cloudflared/config.yml`, use `--force-recreate` rather than plain `restart`: `./cloudflared/config.yml` is a single-file bind mount, so a plain `restart` can keep mounting the pre-merge inode:
+2. Recreate `cloudflared` only. Docker Compose excludes `depends_on` from its service config hash, and `./cloudflared/config.yml` is a single-file bind mount whose inode changes on `git merge`, so neither plain `docker compose up -d cloudflared` nor plain `restart` will recreate the container or load the new ingress. Use `--no-deps --force-recreate` so only `cloudflared` is recreated while the already-running dependencies stay untouched:
    ```bash
-   sudo docker compose up -d cloudflared
-   # For a cloudflared/config.yml-only commit (no docker-compose.yml change):
-   # sudo docker compose up -d --force-recreate cloudflared
+   sudo docker compose up -d --no-deps --force-recreate cloudflared
    ```
-3. Confirm the tunnel re-registered cleanly and existing entry points still work:
+3. Confirm the tunnel re-registered cleanly and verify all existing entry points (`grafana.wanbrain.com`, `prom-push.wanbrain.com` and `loki-push.wanbrain.com`):
    ```bash
    sudo docker compose ps alertmanager cloudflared
    sudo docker compose logs --tail=30 cloudflared   # expect "Registered tunnel connection", no ingress errors
    ```
-   Confirm `skyeye-monitoring-prod` is **Healthy** in Cloudflare Zero Trust → Networks → Tunnels, https://grafana.wanbrain.com loads, and remote agent freshness stays current on Overview.
+   Confirm `skyeye-monitoring-prod` is **Healthy** in Cloudflare Zero Trust → Networks → Tunnels, https://grafana.wanbrain.com loads, and remote agents pushing through `prom-push.wanbrain.com` and `loki-push.wanbrain.com` continue delivering fresh metrics and logs on Overview.
 
 #### Post-deploy verification (`am-read.wanbrain.com`)
 
@@ -528,9 +527,9 @@ am_curl -i -sS -X POST -H 'Content-Type: application/json' -d '[]' \
 am_curl -i -sS https://am-read.wanbrain.com/api/v2/status | head -n 20
 ```
 
-Confirm in Cloudflare Dashboard → **Security → Events** that checks 3, 4 and 5 matched the WAF rule (`skyeye-am-read-only` or the combined `skyeye-push-write-only` rule) and returned a Cloudflare block page rather than an Alertmanager response. If any of checks 3-5 returns `200`, `400` or `422`, stop immediately, revoke `skyeye-intake-read` (or disable the Access application), and fix the WAF expression before continuing.
+Confirm in Cloudflare Dashboard → **Security → Events** that checks 3, 4 and 5 matched the WAF rule (`skyeye-am-read-only` or the combined `skyeye-push-write-only` rule) and returned a Cloudflare block page rather than an Alertmanager response. If any of checks 3-5 returns `200`, `400` or `422`, stop immediately and execute the emergency cutoff below: **keep the `SkyEye Alertmanager read` Access application enabled (never disable or delete Access while DNS or ingress is live)**, disable or revoke every authorized Intake token in Cloudflare (Zero Trust → **Access controls → Service credentials → Service Tokens**) and remove it from `allow-skyeye-intake-read`, block all traffic to `http.host eq "am-read.wanbrain.com"` in WAF if needed (add a standalone Block rule, or if the Free-plan quota is full, replace the `am-read.wanbrain.com` clause in the merged rule with `http.host eq "am-read.wanbrain.com"`), confirm both old-token and unauthenticated requests return `403`, and fix the WAF expression before resuming.
 
-Once all five checks and every other service affected by the reviewed range pass, record `TARGET`:
+Once all five `am-read.wanbrain.com` checks, the existing entry-point checks (`grafana.wanbrain.com`, `prom-push.wanbrain.com` and `loki-push.wanbrain.com`) and every other service affected by the reviewed range pass, record `TARGET`:
 
 ```bash
 cd /home/ubuntu/SkyEye
@@ -538,7 +537,13 @@ scripts/central-deploy --dry-run --manual-applied "$TARGET"
 scripts/central-deploy --manual-applied "$TARGET"
 ```
 
-**Rollback:** for an immediate cutoff, revoke `skyeye-intake-read` in Cloudflare Zero Trust (or disable the `SkyEye Alertmanager read` Access application / remove the `am-read.wanbrain.com` DNS CNAME). If the WAF clause was merged into `skyeye-push-write-only`, remove **only** the `am-read.wanbrain.com` clause—never disable the whole rule, or `prom-push.wanbrain.com` and `loki-push.wanbrain.com` lose write-only protection. Then merge a reviewed revert PR for `cloudflared/config.yml` and `docker-compose.yml`, recreate `cloudflared` with `sudo docker compose up -d --force-recreate cloudflared`, and record the revert SHA with `scripts/central-deploy --manual-applied "$TARGET"`.
+**Rollback and emergency shutdown:**
+
+1. **Emergency cutoff (never disable Access):** keep the `SkyEye Alertmanager read` Access application enabled—removing Access while DNS and ingress are active exposes Alertmanager anonymously. In Cloudflare Zero Trust → **Access controls → Service credentials → Service Tokens**, **Disable** or **Revoke** all authorized Intake tokens and remove them from `allow-skyeye-intake-read`. If immediate full-host blocking is needed (for example a broken WAF rule), block all requests matching `http.host eq "am-read.wanbrain.com"` in WAF (standalone Block rule, or if the Free-plan quota is full, replace the `am-read.wanbrain.com` clause in the merged rule with `http.host eq "am-read.wanbrain.com"`). Verify that both old-token and unauthenticated requests to `GET https://am-read.wanbrain.com/api/v2/alerts` return `403`.
+2. **Remove DNS and tunnel ingress:** delete the `am-read.wanbrain.com` DNS CNAME, merge a reviewed revert PR removing the ingress from `cloudflared/config.yml` and updating `docker-compose.yml`, confirm `grafana`, `prometheus`, `loki` and `alertmanager` are running, recreate `cloudflared` with `sudo docker compose up -d --no-deps --force-recreate cloudflared`, confirm existing entry points (`grafana.wanbrain.com`, `prom-push.wanbrain.com`, `loki-push.wanbrain.com`) stay healthy, and record the revert SHA with `scripts/central-deploy --dry-run --manual-applied "$TARGET"` and `scripts/central-deploy --manual-applied "$TARGET"`.
+3. **Clean up Access and WAF only after confirming `am-read.wanbrain.com` is unreachable:**
+   - **Rolling back `am-read.wanbrain.com` only:** delete the `SkyEye Alertmanager read` Access application. For WAF, delete standalone `skyeye-am-read-only`, or—if merged into `skyeye-push-write-only`—remove **only** the `am-read.wanbrain.com` clause and **keep both push clauses** with the rule enabled (never disable the shared rule, and never remove the `am-read.wanbrain.com` clause before `am-read.wanbrain.com` is confirmed unreachable).
+   - **Rolling back push WAF protection only (when merged into `skyeye-push-write-only`):** never disable the shared rule; remove only the push clause(s) being rolled back and **keep the `am-read.wanbrain.com` clause** with the rule enabled so Intake tokens cannot call Alertmanager write endpoints.
 
 ### Deploy a commit that adds a container
 
@@ -789,23 +794,23 @@ Before revocation, account for **every host assigned the old credential**. For e
 
 Dedicated read-only Service Token for M1 Intake polling `https://am-read.wanbrain.com/api/v2/alerts`. Authorized **only** on `SkyEye Alertmanager read` (never shared with push hosts).
 
-- **Storage:** kept only in 1Password and in a mode `0600` file inside a mode `0700` directory outside any Git checkout on M1 (for example `~/.config/skyeye/am-read-token.env`). Written directly by Wan; never passed through agent chat, Git, logs or command-line arguments.
-- **Cadence:** rotate every 180 days or 2 weeks before expiry, or immediately on suspected leak. Cloudflare's **Refresh** button only extends the expiry of the same secret; rotating the secret requires creating a new Service Token.
+- **Storage:** kept **only** in a mode `0600` file inside a mode `0700` directory outside any Git checkout on M1 (for example `~/.config/skyeye/am-read-token.env`). Do not store copies in 1Password or any other secret store; external reminders record **only** the token name and expiry date. Written directly on M1 by Wan; never passed through agent chat, Git, logs or command-line arguments.
+- **Cadence and rotation approach:** rotate every 180 days or 2 weeks before expiry, or immediately on suspected leak. Cloudflare's **Refresh** extends expiry only without changing the secret, and Cloudflare also supports **Rotate secret** (keeping the same Client ID). **This project uses the dual-token overlap rotation workflow below** so cutover is zero-downtime and reversible.
 
-**Zero-downtime rotation:**
+**Zero-downtime rotation (project dual-token convention):**
 
-1. In Cloudflare Zero Trust → **Access → Service Auth → Service Tokens**, create a new Service Token (for example `skyeye-intake-read-YYYYMM`) and save its Client ID and Client Secret in 1Password.
-2. In **Access → Applications → `SkyEye Alertmanager read` → Policies → `allow-skyeye-intake-read`**, add the new Service Token alongside the old one (keep the old token authorized until M1 cutover succeeds).
+1. In Cloudflare Zero Trust → **Access controls → Service credentials → Service Tokens**, create a new Service Token (for example `skyeye-intake-read-YYYYMM`). Keep the Client ID and Client Secret only in the interactive session for step 3 (do not copy to 1Password); record only the token name and expiry date in your external reminder.
+2. In Zero Trust → **Access controls → Applications → `SkyEye Alertmanager read` → Policies → `allow-skyeye-intake-read`**, add the new Service Token alongside the old one (keep the old token authorized until M1 cutover is verified).
 3. On M1, atomically replace the mode `0600` credential file under `umask 077` using the stdin read snippet in [`cloudflared/README.md`](../cloudflared/README.md#1-建立-service-token-並存到-m1mode-0600), verify permissions stay `-rw-------`, and restart or reload the M1 Intake poller if it caches credentials in memory.
-4. From M1, run check 1 in [Post-deploy verification](#post-deploy-verification-am-readwanbraincom) (`GET https://am-read.wanbrain.com/api/v2/alerts` → `200`, JSON array) and confirm in Zero Trust → **Logs → Access** that requests authenticate with the new token.
-5. Only after step 4 succeeds: remove the old Service Token from `allow-skyeye-intake-read` and revoke/delete it under **Access → Service Auth → Service Tokens**. Confirm M1 keeps getting `200` and a request with the old token returns `403`. Update the expiry reminder.
+4. Verify cutover on **both** manual and live traffic: run check 1 in [Post-deploy verification](#post-deploy-verification-am-readwanbraincom) (`GET https://am-read.wanbrain.com/api/v2/alerts` → `200`, JSON array) AND confirm that the live M1 Intake poller has completed polls authenticated with the new token (check M1 Intake logs and Zero Trust → **Logs → Access**).
+5. Only after step 4 confirms live M1 Intake polling uses the new token: remove the old Service Token from `allow-skyeye-intake-read`, then **Disable** or **Revoke/Delete** it under Zero Trust → **Access controls → Service credentials → Service Tokens**. Confirm M1 Intake keeps polling (`200`) and a request with the old token returns `403`. Update the external reminder (token name and expiry date only).
 
-**Immediate revocation (suspected leak or retirement):**
+**Immediate revocation / emergency shutdown (suspected leak or retirement):**
 
-1. Immediately revoke/delete `skyeye-intake-read` in Cloudflare Zero Trust → **Access → Service Auth → Service Tokens** and remove it from `allow-skyeye-intake-read`.
-2. Confirm `GET https://am-read.wanbrain.com/api/v2/alerts` with the revoked token returns `403`.
+1. **Keep the `SkyEye Alertmanager read` Access application enabled** (never disable or delete Access while DNS or ingress is live). In Cloudflare Zero Trust → **Access controls → Service credentials → Service Tokens**, immediately **Disable** or **Revoke/Delete** `skyeye-intake-read` (and any other authorized Intake token) and remove it from `allow-skyeye-intake-read`. If immediate full-host blocking is needed, block all traffic matching `http.host eq "am-read.wanbrain.com"` in WAF (standalone Block rule, or if the Free-plan quota is full, replace the `am-read.wanbrain.com` clause in the merged rule with `http.host eq "am-read.wanbrain.com"`).
+2. Confirm **both** old-token and unauthenticated requests to `GET https://am-read.wanbrain.com/api/v2/alerts` return `403`.
 3. Inspect Cloudflare Zero Trust **Access Logs** and zone **Security → Events** for unexpected source IPs or blocked write attempts (WAF limits the endpoint to `GET /api/v2/alerts`, preventing silence creation or alert injection, though active alert payloads may have been read).
-4. Delete the compromised file on M1 (`rm -f`). Either provision a replacement token via the rotation steps above and re-run all five verification checks, or retire the endpoint via the rollback steps in [Deploy a cloudflared ingress change](#deploy-a-cloudflared-ingress-change).
+4. Delete the compromised file on M1 (`rm -f`). Either provision a replacement token via the M1-only mode `0600` rotation steps above and re-run all five verification checks, or retire the endpoint following the full rollback order in [Deploy a cloudflared ingress change](#deploy-a-cloudflared-ingress-change) (remove DNS and ingress and confirm unreachability before cleaning up Access and WAF).
 
 ### Grafana admin password
 

@@ -43,8 +43,9 @@ cloudflared tunnel create skyeye-monitoring-prod
 cloudflared tunnel route dns skyeye-monitoring-prod grafana.wanbrain.com
 cloudflared tunnel route dns skyeye-monitoring-prod prom-push.wanbrain.com
 cloudflared tunnel route dns skyeye-monitoring-prod loki-push.wanbrain.com
-cloudflared tunnel route dns skyeye-monitoring-prod am-read.wanbrain.com
 ```
+
+> `am-read.wanbrain.com` **不要**在這裡先建 DNS：必須先完成 Service Token、Access application 與 WAF 規則後才能建立 DNS route，請依下方 [Alertmanager 唯讀入口（`am-read.wanbrain.com`）](#alertmanager-唯讀入口am-readwanbraincom) 順序執行。
 
 ### 5. 把 credentials 搬到 server
 
@@ -119,7 +120,10 @@ curl -i -X POST https://loki-push.wanbrain.com/loki/api/v1/push
 
 ### Rollback
 
-在 Cloudflare Dashboard（**Security → Security rules**）將 `skyeye-push-write-only` 的 **Status** 改為 **Disabled**。若已將 `am-read.wanbrain.com` 併入此規則且只想回滾 `am-read.wanbrain.com`，請改為只刪除該子句，勿整條停用。
+- **尚未合併 `am-read.wanbrain.com`（`skyeye-push-write-only` 僅涵蓋兩個 push host）**：在 Cloudflare Dashboard（**Security → Security rules**）將 `skyeye-push-write-only` 的 **Status** 改為 **Disabled**。
+- **已將 `am-read.wanbrain.com` 併入同一條共用規則時，絕不可停用整條規則**：
+  - **只回滾 push 規則**：僅移除要回滾的 `prom-push.wanbrain.com`／`loki-push.wanbrain.com` 子句，**保留 `am-read.wanbrain.com` 子句**並維持規則為 **Enabled**（Action：`Block`），避免合法 Intake token 可呼叫 Alertmanager 寫入 API。
+  - **只回滾 `am-read.wanbrain.com`**：**不可在入口仍開啟時先移除 `am-read.wanbrain.com` 子句**；先依下方 [Token 輪替、撤銷與回滾](#7-token-輪替撤銷與回滾) 停用／撤銷 Intake token、移除 DNS 與 ingress 並**確認 `am-read.wanbrain.com` 已不可達**後，才移除 `am-read.wanbrain.com` 子句並**保留兩個 push 子句**（維持規則啟用）。
 
 ## Alertmanager 唯讀入口（`am-read.wanbrain.com`）
 
@@ -129,11 +133,11 @@ curl -i -X POST https://loki-push.wanbrain.com/loki/api/v1/push
 
 ### 1. 建立 Service Token 並存到 M1（mode `0600`）
 
-1. 在 Cloudflare Zero Trust → **Access → Service Auth → Service Tokens → Create Service Token**：
+1. 在 Cloudflare Zero Trust → **Access controls → Service credentials → Service Tokens → Create Service Token**：
    - **Service Token name**：`skyeye-intake-read`
-   - **Service Token Duration**：建議選 `1 year`（記錄到期日，提前 2 週輪替）。
+   - **Service Token Duration**：建議選 `1 year`（外部行事曆／提醒**僅記錄 token 名稱與到期日**，不記錄憑證值，提前 2 週輪替）。
 2. 點 **Generate token** 後，`CF-Access-Client-Id` 與 `CF-Access-Client-Secret` 只顯示一次：
-   - 立刻存入 1Password。
+   - **這顆 token 只存放在 M1 本機的 mode `0600` 檔案，不另存 1Password 或其他副本**（若遺失，直接在 Cloudflare 重新產生／輪替憑證）。
    - 由 Wan 直接在 M1 寫入 Git repo 之外的 mode `0600` 檔案（以下以 `~/.config/skyeye/am-read-token.env` 為例，實際路徑配合 M1 Intake 設定）；**絕不透過 agent 對話傳遞，也不寫入 Git、issue、log 或命令列參數**。
 
 ```bash
@@ -158,7 +162,7 @@ ls -la ~/.config/skyeye/am-read-token.env   # 須為 -rw-------
 
 ### 2. 建立 Access Application（僅 Service Auth policy）
 
-在 Cloudflare Zero Trust → **Access → Applications → Add an application → Self-hosted**：
+在 Cloudflare Zero Trust → **Access controls → Applications → Add an application → Self-hosted**：
 
 - **Application name**：`SkyEye Alertmanager read`
 - **Application domain**：`am-read.wanbrain.com`（**不設 path**）
@@ -203,10 +207,10 @@ cloudflared tunnel route dns skyeye-monitoring-prod am-read.wanbrain.com
 
 **等步驟 1–4 全部完成後再部署。** `cloudflared/config.yml` 與 `docker-compose.yml` 皆屬 `scripts/central-deploy` 的手動路徑（不會自動套用）：
 
-- 依 [`docs/operations.md`](../docs/operations.md#deploy-a-cloudflared-ingress-change) 完成手動 SHA preflight 與 `git merge --ff-only "$TARGET"`。
-- 執行 `sudo docker compose up -d cloudflared`（若日後僅改 `cloudflared/config.yml` 而未改 `docker-compose.yml`，因單檔 bind mount 在 `git merge` 後 inode 會改變，須改用 `sudo docker compose up -d --force-recreate cloudflared`，勿只跑 `restart`）。
-- `cloudflared` 只有單一 replica，重建／重啟會**短暫中斷 `grafana.wanbrain.com`、`prom-push.wanbrain.com` 與 `loki-push.wanbrain.com` 數秒**（Alloy 會自動重試）。
-- 通過下方 5 項驗證與既有入口檢查後，再執行 `scripts/central-deploy --dry-run --manual-applied "$TARGET"` 與 `scripts/central-deploy --manual-applied "$TARGET"` 記錄 SHA。
+- 依 [`docs/operations.md`](../docs/operations.md#deploy-a-cloudflared-ingress-change) 完成手動 SHA preflight 與 `git merge --ff-only "$TARGET"`，並先確認依賴服務（`grafana`、`prometheus`、`loki`、`alertmanager`）已在執行。
+- `depends_on` 不會改變 Docker Compose 的 service config hash，且 `./cloudflared/config.yml` 是單檔 bind mount（`git merge` 後 inode 會改變），因此一般 `docker compose up -d cloudflared` 或 `restart` 都不會重建容器或掛載新設定；本次與後續 `cloudflared/config.yml` 變更一律執行 `sudo docker compose up -d --no-deps --force-recreate cloudflared`（`--no-deps` 避免一併重建依賴容器）。
+- `cloudflared` 只有單一 replica，重建會**短暫中斷 `grafana.wanbrain.com`、`prom-push.wanbrain.com` 與 `loki-push.wanbrain.com` 數秒**（Alloy 會自動重試）。
+- 確認新入口（下方 5 項驗證）與既有入口（`grafana.wanbrain.com`、`prom-push.wanbrain.com`、`loki-push.wanbrain.com`）皆正常後，再執行 `scripts/central-deploy --dry-run --manual-applied "$TARGET"` 與 `scripts/central-deploy --manual-applied "$TARGET"` 記錄 SHA。
 
 ### 6. 上線驗證
 
@@ -244,13 +248,17 @@ am_curl -i -sS -X POST -H 'Content-Type: application/json' -d '[]' \
 am_curl -i -sS https://am-read.wanbrain.com/api/v2/status | head -n 20
 ```
 
-在 Cloudflare Dashboard → **Security → Events** 確認測試 3–5 皆命中 `skyeye-am-read-only`（或合併後的 `skyeye-push-write-only`）且回傳為 Cloudflare 阻擋頁而非 Alertmanager 回應；若任一項回傳 `200`/`400`/`422`，立即撤銷 token 或停用入口並修正 WAF 規則。
+在 Cloudflare Dashboard → **Security → Events** 確認測試 3–5 皆命中 `skyeye-am-read-only`（或合併後的 `skyeye-push-write-only`）且回傳為 Cloudflare 阻擋頁而非 Alertmanager 回應；若任一項回傳 `200`/`400`/`422`，立即依下方緊急關閉順序處理（**保留 Access application、絕不停用 Access**；先停用／撤銷所有 Intake token，必要時對 `am-read.wanbrain.com` 全主機加 WAF Block—若採方案 B 規則數已滿，則將共用規則內的 `am-read.wanbrain.com` 子句改為 `http.host eq "am-read.wanbrain.com"`—驗證帶舊 token 與不帶 token 都回 `403` 後再修正 WAF 規則）。
 
 ### 7. Token 輪替、撤銷與回滾
 
-- **輪替**：每 180 天或到期前 2 週，建立新 Service Token → 加入 `SkyEye Alertmanager read` Service Auth policy 與舊 token 短暫並存 → 更新 M1 `0600` 檔案並確認 `GET /api/v2/alerts` 回 `200` → 再移除並撤銷舊 token（Cloudflare 的 Refresh 僅延展效期不換 secret）。完整步驟見 [`docs/operations.md`](../docs/operations.md#cf-access-service-token-skyeye-intake-read)。
-- **緊急撤銷**：立即在 Zero Trust → **Access → Service Auth → Service Tokens** 撤銷 `skyeye-intake-read` 並移出 Access policy，驗證 `GET /api/v2/alerts` 立刻回 `403`。
-- **回滾**：若需快速關閉入口，撤銷 token／停用 Access application 或刪除 `am-read.wanbrain.com` DNS CNAME（若 WAF 採方案 B 併入 `skyeye-push-write-only`，回滾時**只刪 `am-read.wanbrain.com` 子句**，不可整條停用），再透過經審查的 revert PR 與 `sudo docker compose up -d --force-recreate cloudflared` 移除 tunnel ingress。
+- **輪替（本專案採雙 token 並存做法）**：每 180 天或到期前 2 週執行（外部提醒僅記 token 名稱與到期日，不存憑證值）。Cloudflare 的 **Refresh** 僅延展效期不換 secret，平台也支援保留 Client ID 的 **Rotate secret**；本專案採用雙 token 並存輪替以達零中斷與可回滾：在 Zero Trust → **Access controls → Service credentials → Service Tokens** 建立新 token → 加入 `allow-skyeye-intake-read` 與舊 token 短暫並存 → 僅在 M1 以原子流程更新 mode `0600` 檔案（不存 1Password）→ 確認手動 `GET /api/v2/alerts` 回 `200` **且 M1 Intake 實際輪詢已改用新 token** → 再自 policy 移出並 Disable／Revoke 舊 token。完整步驟見 [`docs/operations.md`](../docs/operations.md#cf-access-service-token-skyeye-intake-read)。
+- **緊急關閉／撤銷**：
+  1. **保留 `SkyEye Alertmanager read` Access application（絕不要停用或刪除 Access）**；DNS 與 ingress 仍存在時移除 Access 會開放匿名存取。
+  2. 在 Zero Trust → **Access controls → Service credentials → Service Tokens** 立即 **Disable** 或 **Revoke** 所有仍獲授權的 Intake token，並自 `allow-skyeye-intake-read` policy 移除。
+  3. 必要時（例如 WAF 失效或急需全面阻斷）以 WAF 對整個主機全面 Block（獨立規則設 `http.host eq "am-read.wanbrain.com"`、Action：`Block`；若採方案 B 規則數已滿，直接將共用規則內的 `am-read.wanbrain.com` 子句改為 `http.host eq "am-read.wanbrain.com"`）。
+  4. **驗證帶舊 token 與不帶 token 請求 `GET https://am-read.wanbrain.com/api/v2/alerts` 均回 `403`**。
+- **完整回滾／退役入口**：先完成上方緊急關閉並確認均被拒後，再移除 `am-read.wanbrain.com` DNS CNAME，並透過經審查的 revert PR 移除 `cloudflared/config.yml` ingress 與 `docker-compose.yml` 變更（先確認依賴服務都在執行，再跑 `sudo docker compose up -d --no-deps --force-recreate cloudflared`、驗證既有入口並記錄 `--manual-applied`）。**確認 `am-read.wanbrain.com` 已完全不可達後**，才清理 Access application 與 WAF 規則（獨立規則刪除 `skyeye-am-read-only`；若併入 `skyeye-push-write-only`，**只移除 `am-read.wanbrain.com` 子句並保留兩個 push 子句**，絕不整條停用）。
 
 ## 驗證
 
