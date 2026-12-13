@@ -143,6 +143,9 @@ curl -i -X POST https://loki-push.wanbrain.com/loki/api/v1/push
 ```bash
 # 在 M1 執行（bash / zsh 皆可）；輸入不回顯、不留 shell history，並以原子替換寫入 mode 0600
 install -d -m 700 ~/.config/skyeye
+# 僅限「正常輪替」時先以硬連結暫留舊 0600 檔，供切換失敗還原與撤銷後驗證 403；
+# 初次建立或「疑似外洩／緊急撤銷後重建」請跳過此行，絕不保留或還原外洩憑證：
+# ln -f ~/.config/skyeye/am-read-token.env ~/.config/skyeye/am-read-token.env.prev
 (
   umask 077
   printf 'CF_ACCESS_CLIENT_ID: ' >&2
@@ -252,13 +255,17 @@ am_curl -i -sS https://am-read.wanbrain.com/api/v2/status | head -n 20
 
 ### 7. Token 輪替、撤銷與回滾
 
-- **輪替（本專案採雙 token 並存做法）**：每 180 天或到期前 2 週執行（外部提醒僅記 token 名稱與到期日，不存憑證值）。Cloudflare 的 **Refresh** 僅延展效期不換 secret，平台也支援保留 Client ID 的 **Rotate secret**；本專案採用雙 token 並存輪替以達零中斷與可回滾：在 Zero Trust → **Access controls → Service credentials → Service Tokens** 建立新 token → 加入 `allow-skyeye-intake-read` 與舊 token 短暫並存 → 僅在 M1 以原子流程更新 mode `0600` 檔案（不存 1Password）→ 確認手動 `GET /api/v2/alerts` 回 `200` **且 M1 Intake 實際輪詢已改用新 token** → 再自 policy 移出並 Disable／Revoke 舊 token。完整步驟見 [`docs/operations.md`](../docs/operations.md#cf-access-service-token-skyeye-intake-read)。
-- **緊急關閉／撤銷**：
+- **正常輪替（本專案採雙 token 並存做法）**：每 180 天或到期前 2 週執行（外部提醒僅記 token 名稱與到期日，不存憑證值）。Cloudflare 的 **Refresh** 僅延展效期不換 secret，平台也支援保留 Client ID 的 **Rotate secret**；本專案採用雙 token 並存輪替以達零中斷與可回滾：
+  1. 在 Zero Trust → **Access controls → Service credentials → Service Tokens** 建立新 token，加入 `allow-skyeye-intake-read` 與舊 token 短暫並存。
+  2. 在 M1 同一個 `0700` 目錄先以硬連結暫留舊 `0600` 檔（`ln -f ~/.config/skyeye/am-read-token.env ~/.config/skyeye/am-read-token.env.prev`），再以步驟 1 的原子流程寫入新 token（不存 1Password）。若切換失敗，執行 `mv -f ~/.config/skyeye/am-read-token.env.prev ~/.config/skyeye/am-read-token.env` 還原仍有效的舊憑證並重載 Intake。
+  3. 確認手動 `GET /api/v2/alerts` 回 `200` **且 M1 Intake 實際輪詢已改用新 token** 後，自 policy 移出並 Disable／Revoke 舊 token，以 `TOKEN_FILE=~/.config/skyeye/am-read-token.env.prev am_curl ...` 驗證舊 token 回 `403`，隨即 `rm -f ~/.config/skyeye/am-read-token.env.prev` 刪除舊檔。完整步驟見 [`docs/operations.md`](../docs/operations.md#cf-access-service-token-skyeye-intake-read)。
+- **緊急關閉／撤銷（疑似外洩或 WAF 失效）**：
   1. **保留 `SkyEye Alertmanager read` Access application（絕不要停用或刪除 Access）**；DNS 與 ingress 仍存在時移除 Access 會開放匿名存取。
   2. 在 Zero Trust → **Access controls → Service credentials → Service Tokens** 立即 **Disable** 或 **Revoke** 所有仍獲授權的 Intake token，並自 `allow-skyeye-intake-read` policy 移除。
   3. 必要時（例如 WAF 失效或急需全面阻斷）以 WAF 對整個主機全面 Block（獨立規則設 `http.host eq "am-read.wanbrain.com"`、Action：`Block`；若採方案 B 規則數已滿，直接將共用規則內的 `am-read.wanbrain.com` 子句改為 `http.host eq "am-read.wanbrain.com"`）。
-  4. **驗證帶舊 token 與不帶 token 請求 `GET https://am-read.wanbrain.com/api/v2/alerts` 均回 `403`**。
-- **完整回滾／退役入口**：先完成上方緊急關閉並確認均被拒後，再移除 `am-read.wanbrain.com` DNS CNAME，並透過經審查的 revert PR 移除 `cloudflared/config.yml` ingress 與 `docker-compose.yml` 變更（先確認依賴服務都在執行，再跑 `sudo docker compose up -d --no-deps --force-recreate cloudflared`、驗證既有入口並記錄 `--manual-applied`）。**確認 `am-read.wanbrain.com` 已完全不可達後**，才清理 Access application 與 WAF 規則（獨立規則刪除 `skyeye-am-read-only`；若併入 `skyeye-push-write-only`，**只移除 `am-read.wanbrain.com` 子句並保留兩個 push 子句**，絕不整條停用）。
+  4. **驗證帶舊 token 與不帶 token 請求 `GET https://am-read.wanbrain.com/api/v2/alerts` 均回 `403`**，隨後在 M1 刪除已外洩憑證檔（`rm -f ~/.config/skyeye/am-read-token.env ~/.config/skyeye/am-read-token.env.prev`）；**疑似外洩時絕不可保留或還原舊憑證**。
+- **事故復原（緊急關閉後恢復服務，與正常輪替分開）**：確認舊 token 已全數撤銷且 `allow-skyeye-intake-read` 僅授權新建的替代 token、M1 已寫入新 `0600` 檔後，**先確保唯讀 WAF 規則已啟用且生效，再解除額外的全主機 Block**（若採方案 B 合併規則，直接將 `am-read.wanbrain.com` 子句改回唯讀條件並保留兩個 push 子句），最後重跑步驟 6 全部 5 項驗證並確認 M1 Intake 實際輪詢恢復成功。詳見 [`docs/operations.md`](../docs/operations.md#cf-access-service-token-skyeye-intake-read)。
+- **完整回滾／退役入口**：先完成上方緊急關閉並確認均被拒後，移除 `am-read.wanbrain.com` DNS CNAME 並合併經審查的 revert PR（移除 `cloudflared/config.yml` ingress 與 `docker-compose.yml` 變更）。在 `monitoring-prod` 依 [`docs/operations.md`](../docs/operations.md#manual-deployment-of-a-reviewed-sha) 以 revert merge SHA 設定 `TARGET`、完成 preflight 並執行 `git merge --ff-only "$TARGET"`，確認依賴服務都在執行後跑 `sudo docker compose up -d --no-deps --force-recreate cloudflared`、驗證既有入口並以 `scripts/central-deploy --dry-run --manual-applied "$TARGET"` 與 `--manual-applied "$TARGET"` 記錄。**確認 `am-read.wanbrain.com` 已完全不可達後**，才清理 Access application 與 WAF 規則（獨立規則刪除 `skyeye-am-read-only`；若併入 `skyeye-push-write-only`，**只移除 `am-read.wanbrain.com` 子句並保留兩個 push 子句**，絕不整條停用）。
 
 ## 驗證
 
