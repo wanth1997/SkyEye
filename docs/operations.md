@@ -812,13 +812,19 @@ Dedicated read-only Service Token for M1 Intake polling `https://am-read.wanbrai
      if code=$(am_curl -sS -o /dev/null -w '%{http_code}' \
        https://am-read.wanbrain.com/api/v2/alerts); then
        if [ "$code" = "403" ]; then
-         rm -f "$TOKEN_FILE"
-         echo "OK: old token rejected (HTTP 403); removed $TOKEN_FILE"
+         if rm -f "$TOKEN_FILE"; then
+           echo "OK: old token rejected (HTTP 403); removed $TOKEN_FILE"
+         else
+           echo "old token rejected (HTTP 403), but failed to remove $TOKEN_FILE; check permissions/path and remove manually" >&2
+           exit 1
+         fi
        else
          echo "kept $TOKEN_FILE (HTTP $code); verify old token revocation and retry" >&2
+         exit 1
        fi
      else
        echo "kept $TOKEN_FILE (request or credential read failed); retry before removing" >&2
+       exit 1
      fi
    )
    ```
