@@ -23,9 +23,10 @@
 - `cloudflared/config.yml` — 在 404 catch-all 前加 am-read ingress。
 - `docker-compose.yml` — cloudflared `depends_on` 加 `alertmanager`。
 - `cloudflared/README.md`、`docs/operations.md` — Access／WAF／DNS 設定順序、token 只存 M1 的 0600 檔、手動部署（`up -d --no-deps --force-recreate cloudflared` 加 `central-deploy --manual-applied`）、五項上線驗證、輪替、事故復原、緊急關閉與回滾、整機重建前置檢查。
+- `tests/trading/test-trading-account.sh` — 模擬 timer 改為隨每次輪詢同步推進、fake date 單調前進，移除依賴牆鐘的背景 subshell；修正 verify-all 負載下 C4 時好時壞（可用 1.8s 延遲穩定重現），產品腳本未改。
 - `docs/work-log.md` — 本次紀錄。
 
-**原因/備註：** SkyEye 暫停中（D273）的例外任務，Wan 於 ai-workflow D319 A 核准。Code review R1 NOT_READY（1 BLOCKER、4 MAJOR）→ R2 NOT_READY（2 MAJOR）→ R3 READY_WITH_MINOR，C11 已修。部署會重建 cloudflared，短暫中斷 Grafana 與 push 入口。
+**原因/備註：** SkyEye 暫停中（D273）的例外任務，Wan 於 ai-workflow D319 A 核准。Code review R1 NOT_READY（1 BLOCKER、4 MAJOR）→ R2 NOT_READY（2 MAJOR）→ R3 READY_WITH_MINOR（C11 已修）→ R4 READY_WITH_MINOR（測試修正；C12 已修）。部署會重建 cloudflared，短暫中斷 Grafana 與 push 入口。
 
 ## 2026-12-10 07:20 — 監控文件與 runbook 對照設定校正
 
