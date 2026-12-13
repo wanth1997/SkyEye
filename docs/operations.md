@@ -804,14 +804,25 @@ Dedicated read-only Service Token for M1 Intake polling `https://am-read.wanbrai
 3. On M1, before atomically replacing `~/.config/skyeye/am-read-token.env`, preserve the existing still-valid mode `0600` file temporarily in the same mode `0700` directory via a hard link (`ln -f ~/.config/skyeye/am-read-token.env ~/.config/skyeye/am-read-token.env.prev`, verify `-rw-------`). Then atomically replace `~/.config/skyeye/am-read-token.env` under `umask 077` using the stdin read snippet in [`cloudflared/README.md`](../cloudflared/README.md#1-建立-service-token-並存到-m1mode-0600) (`mv -f` swaps the new inode in while `.prev` keeps pointing to the old mode `0600` inode), verify permissions stay `-rw-------`, and restart or reload the M1 Intake poller if it caches credentials in memory.
 4. Verify cutover on **both** manual and live traffic: run check 1 in [Post-deploy verification](#post-deploy-verification-am-readwanbraincom) (`GET https://am-read.wanbrain.com/api/v2/alerts` → `200`, JSON array) AND confirm that the live M1 Intake poller has completed polls authenticated with the new token (check M1 Intake logs and Zero Trust → **Logs → Access**).
    - **If cutover fails (normal rotation rollback, before revoking the old token):** restore the still-valid old credential atomically on M1 with `mv -f ~/.config/skyeye/am-read-token.env.prev ~/.config/skyeye/am-read-token.env`, reload/restart M1 Intake if needed, confirm M1 Intake resumes polling (`200`), and remove/revoke the failed new token from `allow-skyeye-intake-read` and Service Tokens.
-5. Only after step 4 confirms live M1 Intake polling uses the new token: remove the old Service Token from `allow-skyeye-intake-read`, then **Disable** or **Revoke/Delete** it under Zero Trust → **Access controls → Service credentials → Service Tokens**. Confirm M1 Intake keeps polling (`200`) with `~/.config/skyeye/am-read-token.env`, verify the revoked old token returns `403` using the temporary hard link:
+5. Only after step 4 confirms live M1 Intake polling uses the new token: remove the old Service Token from `allow-skyeye-intake-read`, then **Disable** or **Revoke/Delete** it under Zero Trust → **Access controls → Service credentials → Service Tokens**. Confirm M1 Intake keeps polling (`200`) with `~/.config/skyeye/am-read-token.env`, then verify the revoked old token returns `403` using the temporary hard link and remove `.prev` only when the check confirms `403`:
    ```bash
-   TOKEN_FILE=~/.config/skyeye/am-read-token.env.prev am_curl -i -sS \
-     https://am-read.wanbrain.com/api/v2/alerts | head -n 20   # must return 403
-   # Only after confirming 403 above:
-   rm -f ~/.config/skyeye/am-read-token.env.prev
+   (
+     set -o pipefail
+     TOKEN_FILE=~/.config/skyeye/am-read-token.env.prev
+     if code=$(am_curl -sS -o /dev/null -w '%{http_code}' \
+       https://am-read.wanbrain.com/api/v2/alerts); then
+       if [ "$code" = "403" ]; then
+         rm -f "$TOKEN_FILE"
+         echo "OK: old token rejected (HTTP 403); removed $TOKEN_FILE"
+       else
+         echo "kept $TOKEN_FILE (HTTP $code); verify old token revocation and retry" >&2
+       fi
+     else
+       echo "kept $TOKEN_FILE (request or credential read failed); retry before removing" >&2
+     fi
+   )
    ```
-   Remove `~/.config/skyeye/am-read-token.env.prev` immediately after verifying `403`, and update the external reminder (token name and expiry date only).
+   Update the external reminder (token name and expiry date only).
 
 **Immediate revocation / emergency shutdown (suspected leak or WAF incident):**
 
