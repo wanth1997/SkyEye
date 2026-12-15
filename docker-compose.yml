@@ -187,6 +187,7 @@ services:
       - grafana
       - prometheus
       - loki
+      - alertmanager
     command: tunnel --config /etc/cloudflared/config.yml run
     volumes:
       - ./cloudflared/config.yml:/etc/cloudflared/config.yml:ro

@@ -155,10 +155,30 @@ chmod 755 "$FAKE_BIN/ssh"
 unset SKYEYE_SSH_TARGET SKYEYE_TRADING_REMOTE_DIR
 export SKYEYE_SSH_BIN="$FAKE_BIN/ssh"
 
-# Stub date supporting both fixed FAKE_UTC_HM and sequential FAKE_UTC_HM_SEQ_FILE (C5).
+# Stub date supporting fixed FAKE_UTC_HM, sequential FAKE_UTC_HM_SEQ_FILE (C5),
+# and a monotonic FAKE_EPOCH_FLOOR_FILE so poll-driven hooks advance epoch seconds
+# deterministically without sleeping for wall-clock second boundaries.
 REAL_DATE="$(command -v date)"
+FAKE_EPOCH_FLOOR_FILE="$TEST_ROOT/fake-epoch-floor"
 cat >"$FAKE_BIN/date" <<EOF
 #!/bin/sh
+if [ "\${1:-}" = "+%s" ] && [ "\$#" -eq 1 ]; then
+  now="\$("$REAL_DATE" +%s)"
+  if [ -f "$FAKE_EPOCH_FLOOR_FILE" ]; then
+    floor="\$(cat "$FAKE_EPOCH_FLOOR_FILE" 2>/dev/null || true)"
+    case "\$floor" in
+      ''|*[!0-9]*) ;;
+      *)
+        if [ "\$floor" -gt "\$now" ]; then
+          printf '%s\n' "\$floor"
+          exit 0
+        fi
+        ;;
+    esac
+  fi
+  printf '%s\n' "\$now"
+  exit 0
+fi
 if [ "\${1:-}" = "-u" ] && [ "\${2:-}" = "+%H:%M" ]; then
   if [ -n "\${FAKE_UTC_HM_SEQ_FILE:-}" ] && [ -f "\$FAKE_UTC_HM_SEQ_FILE" ]; then
     val="\$(head -n 1 "\$FAKE_UTC_HM_SEQ_FILE")"
@@ -662,98 +682,99 @@ backup_count() {
   fi
 }
 
-# Simulates systemd's 15s timer firing AFTER the instance env changes: watches
-# for env SHA change, settles briefly past POST_WRITE_EPOCH, waits for the next
-# integer second, advances InvocationID / ExecMainStartTimestampMonotonic, and
-# runs the real installed probe.sh with the new env.
+# Deterministic helpers shared by the test and FAKE_SHOW_SERVICE_HOOK scripts.
+# Hooks run synchronously inside account-linux.sh's query_probe_service_state
+# polls (before read_prom_snapshot), eliminating wall-clock races between fake
+# timer ticks, probe runtime, and POLL_INTERVAL sleeps.
+HOOK_LIB="$TEST_ROOT/probe-hook-lib.sh"
+cat >"$HOOK_LIB" <<EOF
+#!/usr/bin/env bash
+advance_fake_epoch() {
+  local now floor=0 next
+  now="\$("$FAKE_BIN/date" +%s)"
+  if [[ -f "$FAKE_EPOCH_FLOOR_FILE" ]]; then
+    floor="\$(cat "$FAKE_EPOCH_FLOOR_FILE" 2>/dev/null || echo 0)"
+  fi
+  next="\$now"
+  if [[ "\$floor" =~ ^[0-9]+$ && "\$floor" -gt "\$next" ]]; then
+    next="\$floor"
+  fi
+  next=\$((next + 1))
+  printf '%s\n' "\$next" >"$FAKE_EPOCH_FLOOR_FILE"
+}
+
 bump_probe_invocation() {
-  local strat="$1"
-  local unit="skyeye-trading-probe@${strat}.service"
+  local strat="\$1"
+  local unit="skyeye-trading-probe@\${strat}.service"
   local seq_file="$SYSTEMCTL_STATE/inv_seq"
   local seq=0
-  if [[ -f "$seq_file" ]]; then
-    seq="$(cat "$seq_file")"
+  if [[ -f "\$seq_file" ]]; then
+    seq="\$(cat "\$seq_file")"
   fi
-  seq=$((seq + 1))
-  printf '%s\n' "$seq" >"$seq_file"
-  printf 'inv-%s-%s\n' "${unit//\//_}" "$seq" >"$SYSTEMCTL_STATE/inv_${unit}"
-  printf '%s000000\n' "$seq" >"$SYSTEMCTL_STATE/mono_${unit}"
-  printf 'success\n' >"$SYSTEMCTL_STATE/result_${unit}"
-  rm -f "$SYSTEMCTL_STATE/failed_${unit}"
+  seq=\$((seq + 1))
+  printf '%s\n' "\$seq" >"\$seq_file"
+  printf 'inv-%s-%s\n' "\${unit//\//_}" "\$seq" >"$SYSTEMCTL_STATE/inv_\${unit}"
+  printf '%s000000\n' "\$seq" >"$SYSTEMCTL_STATE/mono_\${unit}"
+  printf 'success\n' >"$SYSTEMCTL_STATE/result_\${unit}"
+  rm -f "$SYSTEMCTL_STATE/failed_\${unit}"
 }
 
 simulate_timer_probe_run() {
-  local strat="$1"
-  local env_path="$SYSTEM_ROOT/etc/skyeye-trading/instances/$strat.env"
-  local unit="skyeye-trading-probe@${strat}.service"
-  touch "$SYSTEMCTL_STATE/activating_${unit}"
-  bump_probe_invocation "$strat"
+  local strat="\$1"
+  local env_path="$SYSTEM_ROOT/etc/skyeye-trading/instances/\$strat.env"
+  local unit="skyeye-trading-probe@\${strat}.service"
+  touch "$SYSTEMCTL_STATE/activating_\${unit}"
+  bump_probe_invocation "\$strat"
   # shellcheck disable=SC2016
-  env -i PATH="$PATH" FAKE_UTC_HM="${FAKE_UTC_HM:-}" bash -c \
-    'set -a; source "$1"; set +a; exec "$2"' bash "$env_path" "$INSTALLED_PROBE"
-  rm -f "$SYSTEMCTL_STATE/activating_${unit}"
+  env -i PATH="$PATH" FAKE_UTC_HM="\${FAKE_UTC_HM:-}" bash -c \
+    'set -a; source "\$1"; set +a; exec "\$2"' bash "\$env_path" "$INSTALLED_PROBE"
+  rm -f "$SYSTEMCTL_STATE/activating_\${unit}"
 }
+EOF
+chmod 644 "$HOOK_LIB"
+# shellcheck source=/dev/null
+source "$HOOK_LIB"
 
-wait_next_epoch_second() {
-  local base_sec="$1"
-  perl -e '
-    my ($base) = @ARGV;
-    while (time() <= $base) {
-      select(undef, undef, undef, 0.05);
-    }
-  ' "$base_sec"
-}
-
-wait_env_change_and_next_second() {
-  local env_path="$1"
-  perl -e '
-    my ($path) = @ARGV;
-    sub read_all {
-      open(my $f, "<:raw", $_[0]) or return undef;
-      local $/; my $d = <$f>; close($f); return $d;
-    }
-    my $orig = read_all($path);
-    my $deadline = time() + 10;
-    while (time() < $deadline) {
-      my $cur = read_all($path);
-      if (defined($cur) && (!defined($orig) || $cur ne $orig)) {
-        select(undef, undef, undef, 0.08);
-        my $base = time();
-        while (time() <= $base) {
-          select(undef, undef, undef, 0.02);
-        }
-        exit 0;
-      }
-      select(undef, undef, undef, 0.02);
-    }
-    exit 1;
-  ' "$env_path"
-}
-
-spawn_timer_tick_on_env_change() {
+TIMER_HOOK_SEQ=0
+TIMER_HOOK=""
+prepare_timer_hook() {
   local strat="$1"
   local env_path="$SYSTEM_ROOT/etc/skyeye-trading/instances/$strat.env"
   local prom_path="$TEXTFILE_DIR/tnauqquant-$strat.prom"
-  (
-    if wait_env_change_and_next_second "$env_path"; then
-      # Snapshot #1 (advancing post-write timestamp that account-linux.sh discards as potentially in-flight)
-      bump_probe_invocation "$strat"
-      printf 'tnauqquant_probe_timestamp_seconds{product="tnauqquant",environment="production",server_id="trading01",strategy="%s"} %s\n' \
-        "$strat" "$(date +%s)" >"$prom_path"
-      # Snapshot #2 (full real probe.sh run with the newly written env, validated by account-linux.sh)
-      wait_next_epoch_second "$(date +%s)"
-      simulate_timer_probe_run "$strat"
-    fi
-  ) &
-  BG_PIDS+=("$!")
-  LAST_TIMER_PID=$!
-}
-
-wait_bg_timer() {
-  if [[ -n "${LAST_TIMER_PID:-}" ]]; then
-    wait "$LAST_TIMER_PID" 2>/dev/null || true
-    LAST_TIMER_PID=""
-  fi
+  local before_sha step_file
+  before_sha="$(sha_of "$env_path")"
+  TIMER_HOOK_SEQ=$((TIMER_HOOK_SEQ + 1))
+  TIMER_HOOK="$TEST_ROOT/hook-timer-${strat}-${TIMER_HOOK_SEQ}.sh"
+  step_file="$TEST_ROOT/hook-timer-${strat}-${TIMER_HOOK_SEQ}.step"
+  printf '0\n' >"$step_file"
+  cat >"$TIMER_HOOK" <<EOF
+#!/usr/bin/env bash
+set -euo pipefail
+source "$HOOK_LIB"
+cur_sha="\$(shasum -a 256 "$env_path" | awk '{print \$1}')"
+[[ "\$cur_sha" != "$before_sha" ]] || exit 0
+step="\$(cat "$step_file")"
+step=\$((step + 1))
+printf '%s\n' "\$step" >"$step_file"
+case "\$step" in
+  1)
+    # Post-write baseline query; account-linux.sh records EXCLUDED_INVOCATION_ID & BASELINE_PROM_TS.
+    ;;
+  2)
+    # Poll 1: advancing snapshot #1 (discarded by account-linux.sh as potentially in-flight).
+    advance_fake_epoch
+    bump_probe_invocation "$strat"
+    printf 'tnauqquant_probe_timestamp_seconds{product="tnauqquant",environment="production",server_id="trading01",strategy="%s"} %s\n' \
+      "$strat" "\$(date +%s)" >"$prom_path"
+    ;;
+  3)
+    # Poll 2: advancing snapshot #2 (full real probe.sh run with new env, validated by account-linux.sh).
+    advance_fake_epoch
+    simulate_timer_probe_run "$strat"
+    ;;
+esac
+EOF
+  chmod 755 "$TIMER_HOOK"
 }
 
 # ---- Core read-only list & C10 (.prom symlink / non-regular refusal) ----
@@ -1088,20 +1109,48 @@ exec 6>&-
 # Interleaved test: start account add waiting on timer tick (holding lock),
 # verify BOTH retire and a second account add are refused while the lock is held.
 c1_out_file="$TEST_ROOT/c1-add.out"
-SKYEYE_ACCOUNT_VERIFY_TIMEOUT=10 SKYEYE_TRADING_TEST_ROOT="$SYSTEM_ROOT" \
+c1_before_sha="$(sha_of "$MULTI_ENV")"
+C1_IN_WAIT_FLAG="$TEST_ROOT/c1-in-wait"
+C1_RELEASE_FLAG="$TEST_ROOT/c1-release"
+C1_REL_STEP_FILE="$TEST_ROOT/c1-rel-step"
+rm -f "$C1_IN_WAIT_FLAG" "$C1_RELEASE_FLAG"
+printf '0\n' >"$C1_REL_STEP_FILE"
+C1_HOOK="$TEST_ROOT/hook-c1.sh"
+cat >"$C1_HOOK" <<EOF
+#!/usr/bin/env bash
+set -euo pipefail
+source "$HOOK_LIB"
+cur_sha="\$(shasum -a 256 "$MULTI_ENV" | awk '{print \$1}')"
+[[ "\$cur_sha" != "$c1_before_sha" ]] || exit 0
+if [[ ! -e "$C1_IN_WAIT_FLAG" ]]; then
+  touch "$C1_IN_WAIT_FLAG"
+  exit 0
+fi
+[[ -e "$C1_RELEASE_FLAG" ]] || exit 0
+step="\$(cat "$C1_REL_STEP_FILE")"
+step=\$((step + 1))
+printf '%s\n' "\$step" >"$C1_REL_STEP_FILE"
+if [[ "\$step" -le 2 ]]; then
+  advance_fake_epoch
+  simulate_timer_probe_run "$MULTI_STRAT"
+fi
+EOF
+chmod 755 "$C1_HOOK"
+
+FAKE_SHOW_SERVICE_HOOK="$C1_HOOK" SKYEYE_ACCOUNT_VERIFY_TIMEOUT=15 SKYEYE_TRADING_TEST_ROOT="$SYSTEM_ROOT" \
   "$SETUP" account add --server trading01 --strategy "$MULTI_STRAT" --executor popdex-rot3 \
   >"$c1_out_file" 2>&1 &
 c1_pid=$!
 BG_PIDS+=("$c1_pid")
 
-# Wait until the first account add has replaced the env and is holding the lock while waiting.
+# Wait until the first account add has replaced the env and entered the post-write wait phase.
 c1_written=0
-for ((i = 0; i < 40; i++)); do
-  if rg -q '^TQ_EXECUTOR_MAP=.*,popdex-rot3=popdex$' "$MULTI_ENV"; then
+for ((i = 0; i < 100; i++)); do
+  if [[ -e "$C1_IN_WAIT_FLAG" ]]; then
     c1_written=1
     break
   fi
-  sleep 0.1
+  perl -e 'select(undef, undef, undef, 0.05)'
 done
 [[ "$c1_written" -eq 1 ]] || fail "C1: first account add did not enter wait phase"
 
@@ -1118,11 +1167,8 @@ if acct_race="$(SKYEYE_TRADING_TEST_ROOT="$SYSTEM_ROOT" \
 fi
 [[ "$acct_race" == *"skyeye-alloy.lock"* ]] || fail "C1: concurrent account refusal unclear: $acct_race"
 
-# Trigger two advancing post-write timer ticks so the first account add commits cleanly.
-wait_next_epoch_second "$(date +%s)"
-simulate_timer_probe_run "$MULTI_STRAT"
-wait_next_epoch_second "$(date +%s)"
-simulate_timer_probe_run "$MULTI_STRAT"
+# Release C1_HOOK so the next two polls deterministically emit snapshots #1 and #2.
+touch "$C1_RELEASE_FLAG"
 wait "$c1_pid" || fail "C1: first account add failed: $(cat "$c1_out_file")"
 assert_contains "$MULTI_ENV" '^TQ_EXECUTOR_MAP=popdex-main=popdex,popdex-rot2=popdex,popdex-rot3=popdex$'
 
@@ -1164,10 +1210,9 @@ done
 
 cp "$MULTI_ENV" "$TEST_ROOT/multi.before-c2"
 : >"$SYSTEMCTL_LOG"
-spawn_timer_tick_on_env_change "$MULTI_STRAT"
-c2_out="$(SKYEYE_TRADING_TEST_ROOT="$SYSTEM_ROOT" \
+prepare_timer_hook "$MULTI_STRAT"
+c2_out="$(FAKE_SHOW_SERVICE_HOOK="$TIMER_HOOK" SKYEYE_TRADING_TEST_ROOT="$SYSTEM_ROOT" \
   "$SETUP" account add --server trading01 --strategy "$MULTI_STRAT" --executor popdex-rot3)"
-wait_bg_timer
 
 assert_no_systemd_mutation "C2 account add"
 assert_not_contains "$SYSTEMCTL_LOG" '^(reload|restart) alloy$'
@@ -1186,35 +1231,31 @@ for idx in "${!immutable_paths[@]}"; do
 done
 
 # Also verify remove + 2->1 single-account transition + explicit --exchange on multi-exchange lane.
-spawn_timer_tick_on_env_change "$MULTI_STRAT"
-rm_out="$(SKYEYE_TRADING_TEST_ROOT="$SYSTEM_ROOT" \
+prepare_timer_hook "$MULTI_STRAT"
+rm_out="$(FAKE_SHOW_SERVICE_HOOK="$TIMER_HOOK" SKYEYE_TRADING_TEST_ROOT="$SYSTEM_ROOT" \
   "$SETUP" account remove --server trading01 --strategy "$MULTI_STRAT" --executor popdex-rot3)"
-wait_bg_timer
 [[ "$rm_out" == *"Account remove committed"* ]] || fail "unexpected remove output: $rm_out"
 if grep -qE 'scripts/trading-target|central-deploy|--enable-probe' <<<"$rm_out"; then
   fail "C12: account remove output contained contradictory onboarding instructions: $rm_out"
 fi
 assert_not_contains "$MULTI_PROM" 'executor="popdex-rot3"'
 
-spawn_timer_tick_on_env_change "$MULTI_STRAT"
-SKYEYE_TRADING_TEST_ROOT="$SYSTEM_ROOT" \
+prepare_timer_hook "$MULTI_STRAT"
+FAKE_SHOW_SERVICE_HOOK="$TIMER_HOOK" SKYEYE_TRADING_TEST_ROOT="$SYSTEM_ROOT" \
   "$SETUP" account remove --server trading01 --strategy "$MULTI_STRAT" --executor popdex-rot2 >/dev/null
-wait_bg_timer
 assert_contains "$MULTI_ENV" '^TQ_EXECUTOR_MAP=popdex-main=popdex$'
 assert_not_contains "$MULTI_PROM" 'executor='
 
-spawn_timer_tick_on_env_change "$MULTI_STRAT"
-SKYEYE_TRADING_TEST_ROOT="$SYSTEM_ROOT" \
+prepare_timer_hook "$MULTI_STRAT"
+FAKE_SHOW_SERVICE_HOOK="$TIMER_HOOK" SKYEYE_TRADING_TEST_ROOT="$SYSTEM_ROOT" \
   "$SETUP" account add --server trading01 --strategy "$MULTI_STRAT" --executor popdex-rot2 >/dev/null
-wait_bg_timer
 assert_contains "$MULTI_ENV" '^TQ_EXECUTOR_MAP=popdex-main=popdex,popdex-rot2=popdex$'
 assert_contains "$MULTI_PROM" 'executor="popdex-rot2"'
 
-spawn_timer_tick_on_env_change "$MULTI_EXCH_STRAT"
-SKYEYE_TRADING_TEST_ROOT="$SYSTEM_ROOT" \
+prepare_timer_hook "$MULTI_EXCH_STRAT"
+FAKE_SHOW_SERVICE_HOOK="$TIMER_HOOK" SKYEYE_TRADING_TEST_ROOT="$SYSTEM_ROOT" \
   "$SETUP" account add --server trading01 --strategy "$MULTI_EXCH_STRAT" \
   --executor mexc-rot2 --exchange mexc >/dev/null
-wait_bg_timer
 assert_contains "$MULTI_EXCH_ENV" '^TQ_EXECUTOR_MAP=toobit-main=toobit,mexc-ui=mexc,mexc-rot2=mexc$'
 # Newly added executor has zero .prom series before tnauqquant restarts, and add still commits.
 assert_not_contains "$TEXTFILE_DIR/tnauqquant-$MULTI_EXCH_STRAT.prom" 'executor="mexc-rot2"'
@@ -1250,22 +1291,31 @@ chmod 600 "$TEST_ROOT/multi.inflight-old.env"
 bump_probe_invocation "$MULTI_STRAT"
 touch "$SYSTEMCTL_STATE/activating_${MULTI_SVC}"
 
-(
-  if wait_env_change_and_next_second "$MULTI_ENV"; then
-    # In-flight pre-write probe finishes with the OLD env (same InvocationID!)
-    # shellcheck disable=SC2016
-    env -i PATH="$PATH" FAKE_UTC_HM="12:00" bash -c \
-      'set -a; source "$1"; set +a; exec "$2"' bash "$TEST_ROOT/multi.inflight-old.env" "$INSTALLED_PROBE"
-    rm -f "$SYSTEMCTL_STATE/activating_${MULTI_SVC}"
-  fi
-) &
-inflight_fail_pid=$!
-BG_PIDS+=("$inflight_fail_pid")
+C4A_STEP_FILE="$TEST_ROOT/c4a-step"
+printf '0\n' >"$C4A_STEP_FILE"
+C4A_HOOK="$TEST_ROOT/hook-c4a.sh"
+cat >"$C4A_HOOK" <<EOF
+#!/usr/bin/env bash
+set -euo pipefail
+source "$HOOK_LIB"
+cur_sha="\$(shasum -a 256 "$MULTI_ENV" | awk '{print \$1}')"
+[[ "\$cur_sha" != "$env_before_c4" ]] || exit 0
+step="\$(cat "$C4A_STEP_FILE")"
+step=\$((step + 1))
+printf '%s\n' "\$step" >"$C4A_STEP_FILE"
+if [[ "\$step" -eq 2 ]]; then
+  # Poll 1: in-flight pre-write probe finishes with the OLD env (same InvocationID!)
+  advance_fake_epoch
+  env -i PATH="$PATH" FAKE_UTC_HM="12:00" bash -c \
+    'set -a; source "\$1"; set +a; exec "\$2"' bash "$TEST_ROOT/multi.inflight-old.env" "$INSTALLED_PROBE"
+  rm -f "$SYSTEMCTL_STATE/activating_${MULTI_SVC}"
+fi
+EOF
+chmod 755 "$C4A_HOOK"
 
 rc=0
-c4_inf_fail="$(SKYEYE_ACCOUNT_VERIFY_TIMEOUT=2 SKYEYE_TRADING_TEST_ROOT="$SYSTEM_ROOT" \
+c4_inf_fail="$(FAKE_SHOW_SERVICE_HOOK="$C4A_HOOK" SKYEYE_ACCOUNT_VERIFY_TIMEOUT=2 SKYEYE_TRADING_TEST_ROOT="$SYSTEM_ROOT" \
   "$SETUP" account add --server trading01 --strategy "$MULTI_STRAT" --executor popdex-rot3 2>&1)" || rc=$?
-wait "$inflight_fail_pid" 2>/dev/null || true
 rm -f "$SYSTEMCTL_STATE/activating_${MULTI_SVC}"
 [[ "$rc" -eq 1 ]] || fail "C4 in-flight old-map probe falsely succeeded (rc=$rc): $c4_inf_fail"
 [[ "$(sha_of "$MULTI_ENV")" == "$env_before_c4" ]] || fail "C4 in-flight failure did not restore env"
@@ -1281,27 +1331,40 @@ touch "$SYSTEMCTL_STATE/activating_${MULTI_SVC}"
 INFLIGHT_TS_FILE="$TEST_ROOT/c4-inflight-t1.txt"
 rm -f "$INFLIGHT_TS_FILE"
 
-(
-  if wait_env_change_and_next_second "$MULTI_ENV"; then
-    # 1) In-flight pre-write probe finishes with OLD env (same InvocationID!)
-    # shellcheck disable=SC2016
+C4B_STEP_FILE="$TEST_ROOT/c4b-step"
+printf '0\n' >"$C4B_STEP_FILE"
+C4B_HOOK="$TEST_ROOT/hook-c4b.sh"
+cat >"$C4B_HOOK" <<EOF
+#!/usr/bin/env bash
+set -euo pipefail
+source "$HOOK_LIB"
+cur_sha="\$(shasum -a 256 "$MULTI_ENV" | awk '{print \$1}')"
+[[ "\$cur_sha" != "$env_before_c4" ]] || exit 0
+step="\$(cat "$C4B_STEP_FILE")"
+step=\$((step + 1))
+printf '%s\n' "\$step" >"$C4B_STEP_FILE"
+case "\$step" in
+  2)
+    # Poll 1: in-flight pre-write probe finishes with OLD env (same InvocationID!)
+    advance_fake_epoch
     env -i PATH="$PATH" FAKE_UTC_HM="12:00" bash -c \
-      'set -a; source "$1"; set +a; exec "$2"' bash "$TEST_ROOT/multi.inflight-old.env" "$INSTALLED_PROBE"
+      'set -a; source "\$1"; set +a; exec "\$2"' bash "$TEST_ROOT/multi.inflight-old.env" "$INSTALLED_PROBE"
     rm -f "$SYSTEMCTL_STATE/activating_${MULTI_SVC}"
-    t1="$(awk '/^tnauqquant_probe_timestamp_seconds\{/ { print $NF; exit }' "$MULTI_PROM")"
-    printf '%s\n' "$t1" >"$INFLIGHT_TS_FILE"
-    # 2) Next timer tick starts strictly AFTER write with NEW env & new InvocationID
-    wait_next_epoch_second "$(date +%s)"
+    t1="\$(awk '/^tnauqquant_probe_timestamp_seconds\{/ { print \$NF; exit }' "$MULTI_PROM")"
+    printf '%s\n' "\$t1" >"$INFLIGHT_TS_FILE"
+    ;;
+  3)
+    # Poll 2: next timer tick starts strictly AFTER write with NEW env & new InvocationID
+    advance_fake_epoch
     simulate_timer_probe_run "$MULTI_STRAT"
-  fi
-) &
-inflight_ok_pid=$!
-BG_PIDS+=("$inflight_ok_pid")
+    ;;
+esac
+EOF
+chmod 755 "$C4B_HOOK"
 
 c4_inf_rc=0
-c4_inf_ok="$(SKYEYE_ACCOUNT_VERIFY_TIMEOUT=10 SKYEYE_TRADING_TEST_ROOT="$SYSTEM_ROOT" \
+c4_inf_ok="$(FAKE_SHOW_SERVICE_HOOK="$C4B_HOOK" SKYEYE_ACCOUNT_VERIFY_TIMEOUT=10 SKYEYE_TRADING_TEST_ROOT="$SYSTEM_ROOT" \
   "$SETUP" account add --server trading01 --strategy "$MULTI_STRAT" --executor popdex-rot3 2>&1)" || c4_inf_rc=$?
-wait "$inflight_ok_pid" 2>/dev/null || true
 rm -f "$SYSTEMCTL_STATE/activating_${MULTI_SVC}"
 [[ "$c4_inf_rc" -eq 0 ]] || fail "C4 in-flight recovery failed (rc=$c4_inf_rc): $c4_inf_ok"
 [[ -f "$INFLIGHT_TS_FILE" ]] || fail "C4 in-flight recovery helper never wrote $INFLIGHT_TS_FILE"
@@ -1328,36 +1391,41 @@ printf 'case: C22 back-to-back oneshot runs keeping service ActiveState=activati
 touch "$SYSTEMCTL_STATE/activating_${MULTI_SVC}"
 C22_T1_FILE="$TEST_ROOT/c22-t1.txt"
 rm -f "$C22_T1_FILE"
-(
-  if wait_env_change_and_next_second "$MULTI_ENV"; then
-    # Tick 1 (post-write): publishes snapshot #1 while service stays activating (next run starts immediately)
+C22_STEP_FILE="$TEST_ROOT/c22-step"
+printf '0\n' >"$C22_STEP_FILE"
+C22_HOOK="$TEST_ROOT/hook-c22.sh"
+cat >"$C22_HOOK" <<EOF
+#!/usr/bin/env bash
+set -euo pipefail
+source "$HOOK_LIB"
+cur_sha="\$(shasum -a 256 "$MULTI_ENV" | awk '{print \$1}')"
+[[ "\$cur_sha" != "$env_before_c4" ]] || exit 0
+step="\$(cat "$C22_STEP_FILE")"
+step=\$((step + 1))
+printf '%s\n' "\$step" >"$C22_STEP_FILE"
+case "\$step" in
+  2)
+    # Poll 1: publishes snapshot #1 while service stays activating (next run starts immediately)
+    advance_fake_epoch
     bump_probe_invocation "$MULTI_STRAT"
-    # shellcheck disable=SC2016
     env -i PATH="$PATH" FAKE_UTC_HM="12:00" bash -c \
-      'set -a; source "$1"; set +a; exec "$2"' bash "$MULTI_ENV" "$INSTALLED_PROBE"
-    awk '/^tnauqquant_probe_timestamp_seconds\{/ { print $NF; exit }' "$MULTI_PROM" >"$C22_T1_FILE"
-    # Tick 2: advances InvocationID and timestamp while ActiveState remains activating throughout
-    wait_next_epoch_second "$(date +%s)"
+      'set -a; source "\$1"; set +a; exec "\$2"' bash "$MULTI_ENV" "$INSTALLED_PROBE"
+    awk '/^tnauqquant_probe_timestamp_seconds\{/ { print \$NF; exit }' "$MULTI_PROM" >"$C22_T1_FILE"
+    ;;
+  3)
+    # Poll 2: advances InvocationID and timestamp while ActiveState remains activating throughout
+    advance_fake_epoch
     bump_probe_invocation "$MULTI_STRAT"
-    # shellcheck disable=SC2016
     env -i PATH="$PATH" FAKE_UTC_HM="12:00" bash -c \
-      'set -a; source "$1"; set +a; exec "$2"' bash "$MULTI_ENV" "$INSTALLED_PROBE"
-    # Tick 3 (safety tick if poll missed tick 1)
-    wait_next_epoch_second "$(date +%s)"
-    bump_probe_invocation "$MULTI_STRAT"
-    # shellcheck disable=SC2016
-    env -i PATH="$PATH" FAKE_UTC_HM="12:00" bash -c \
-      'set -a; source "$1"; set +a; exec "$2"' bash "$MULTI_ENV" "$INSTALLED_PROBE"
-  fi
-) &
-c22_pid=$!
-BG_PIDS+=("$c22_pid")
+      'set -a; source "\$1"; set +a; exec "\$2"' bash "$MULTI_ENV" "$INSTALLED_PROBE"
+    ;;
+esac
+EOF
+chmod 755 "$C22_HOOK"
 
 c22_rc=0
-c22_out="$(SKYEYE_ACCOUNT_VERIFY_TIMEOUT=10 SKYEYE_TRADING_TEST_ROOT="$SYSTEM_ROOT" \
+c22_out="$(FAKE_SHOW_SERVICE_HOOK="$C22_HOOK" SKYEYE_ACCOUNT_VERIFY_TIMEOUT=10 SKYEYE_TRADING_TEST_ROOT="$SYSTEM_ROOT" \
   "$SETUP" account add --server trading01 --strategy "$MULTI_STRAT" --executor popdex-rot3 2>&1)" || c22_rc=$?
-kill "$c22_pid" 2>/dev/null || true
-wait "$c22_pid" 2>/dev/null || true
 rm -f "$SYSTEMCTL_STATE/activating_${MULTI_SVC}"
 [[ "$c22_rc" -eq 0 && "$c22_out" == *"Account add committed"* && "$c22_out" == *"prom_verified:"* ]] || \
   fail "C22 continuous activating oneshot run failed (rc=$c22_rc): $c22_out"
@@ -1391,27 +1459,41 @@ rm -f "$SYSTEMCTL_STATE/failed_skyeye-trading-probe@$MULTI_STRAT.service"
 [[ "$(sha_of "$MULTI_ENV")" == "$env_before_c4" ]] || fail "post-write failed probe service did not restore env"
 
 # Unexpected executor written on the second post-write snapshot triggers rollback
-(
-  if wait_env_change_and_next_second "$MULTI_ENV"; then
-    # Snapshot #1 (discarded as potentially in-flight)
+GHOST_STEP_FILE="$TEST_ROOT/ghost-step"
+printf '0\n' >"$GHOST_STEP_FILE"
+GHOST_HOOK="$TEST_ROOT/hook-ghost.sh"
+cat >"$GHOST_HOOK" <<EOF
+#!/usr/bin/env bash
+set -euo pipefail
+source "$HOOK_LIB"
+cur_sha="\$(shasum -a 256 "$MULTI_ENV" | awk '{print \$1}')"
+[[ "\$cur_sha" != "$env_before_c4" ]] || exit 0
+step="\$(cat "$GHOST_STEP_FILE")"
+step=\$((step + 1))
+printf '%s\n' "\$step" >"$GHOST_STEP_FILE"
+case "\$step" in
+  2)
+    # Poll 1: Snapshot #1 (discarded as potentially in-flight)
+    advance_fake_epoch
     bump_probe_invocation "$MULTI_STRAT"
     printf 'tnauqquant_probe_timestamp_seconds{product="tnauqquant",environment="production",server_id="trading01",strategy="%s"} %s\n' \
-      "$MULTI_STRAT" "$(date +%s)" >"$MULTI_PROM"
-    # Snapshot #2 (validated: contains unexpected ghost-exec)
-    wait_next_epoch_second "$(date +%s)"
+      "$MULTI_STRAT" "\$(date +%s)" >"$MULTI_PROM"
+    ;;
+  3)
+    # Poll 2: Snapshot #2 (validated: contains unexpected ghost-exec)
+    advance_fake_epoch
     bump_probe_invocation "$MULTI_STRAT"
     {
-      printf 'tnauqquant_probe_timestamp_seconds{product="tnauqquant",environment="production",server_id="trading01",strategy="%s"} %s\n' "$MULTI_STRAT" "$(date +%s)"
+      printf 'tnauqquant_probe_timestamp_seconds{product="tnauqquant",environment="production",server_id="trading01",strategy="%s"} %s\n' "$MULTI_STRAT" "\$(date +%s)"
       printf 'tnauqquant_current_run_executor_volume_usd{product="tnauqquant",environment="production",server_id="trading01",strategy="%s",exchange="popdex",executor="ghost-exec"} 10\n' "$MULTI_STRAT"
     } >"$MULTI_PROM"
-  fi
-) &
-ghost_pid=$!
-BG_PIDS+=("$ghost_pid")
+    ;;
+esac
+EOF
+chmod 755 "$GHOST_HOOK"
 rc=0
-ghost_out="$(SKYEYE_ACCOUNT_VERIFY_TIMEOUT=3 SKYEYE_TRADING_TEST_ROOT="$SYSTEM_ROOT" \
+ghost_out="$(FAKE_SHOW_SERVICE_HOOK="$GHOST_HOOK" SKYEYE_ACCOUNT_VERIFY_TIMEOUT=4 SKYEYE_TRADING_TEST_ROOT="$SYSTEM_ROOT" \
   "$SETUP" account add --server trading01 --strategy "$MULTI_STRAT" --executor popdex-rot3 2>&1)" || rc=$?
-wait "$ghost_pid" 2>/dev/null || true
 [[ "$rc" -eq 1 && "$ghost_out" == *"ghost-exec"* ]] || fail "unexpected executor check failed (rc=$rc): $ghost_out"
 [[ "$(sha_of "$MULTI_ENV")" == "$env_before_c4" ]] || fail "unexpected executor did not restore env"
 # Restore clean .prom
@@ -1443,19 +1525,17 @@ assert_no_systemd_mutation "enabled/inactive remove"
 
 rm -f "$MULTI_TIMER_ENABLED"
 touch "$MULTI_TIMER_ACTIVE"
-spawn_timer_tick_on_env_change "$MULTI_STRAT"
-t_out="$(SKYEYE_TRADING_TEST_ROOT="$SYSTEM_ROOT" \
+prepare_timer_hook "$MULTI_STRAT"
+t_out="$(FAKE_SHOW_SERVICE_HOOK="$TIMER_HOOK" SKYEYE_TRADING_TEST_ROOT="$SYSTEM_ROOT" \
   "$SETUP" account add --server trading01 --strategy "$MULTI_STRAT" --executor popdex-rot3)"
-wait_bg_timer
 [[ ! -e "$MULTI_TIMER_ENABLED" && -e "$MULTI_TIMER_ACTIVE" ]] || fail "disabled/active timer changed"
 [[ "$t_out" == *"timer_state: disabled/active (preserved)"* && "$t_out" == *"prom_verified:"* ]] || \
   fail "disabled/active output unclear: $t_out"
 
 touch "$MULTI_TIMER_ENABLED" "$MULTI_TIMER_ACTIVE"
-spawn_timer_tick_on_env_change "$MULTI_STRAT"
-t_out="$(SKYEYE_TRADING_TEST_ROOT="$SYSTEM_ROOT" \
+prepare_timer_hook "$MULTI_STRAT"
+t_out="$(FAKE_SHOW_SERVICE_HOOK="$TIMER_HOOK" SKYEYE_TRADING_TEST_ROOT="$SYSTEM_ROOT" \
   "$SETUP" account remove --server trading01 --strategy "$MULTI_STRAT" --executor popdex-rot3)"
-wait_bg_timer
 [[ -e "$MULTI_TIMER_ENABLED" && -e "$MULTI_TIMER_ACTIVE" ]] || fail "enabled/active timer changed"
 [[ "$t_out" == *"timer_state: enabled/active (preserved)"* && "$t_out" == *"prom_verified:"* ]] || \
   fail "enabled/active output unclear: $t_out"
@@ -1678,10 +1758,9 @@ assert_contains "$MULTI_ENV" '^TQ_EXECUTOR_MAP=popdex-main=popdex,popdex-rot2=po
 # Remote non-TTY mode: uploads ONLY the 3 minimal scripts (-T), executes via sudo -n (-T),
 # and cleans up remote temp dir (-T).
 : >"$SSH_LOG"
-spawn_timer_tick_on_env_change "$MULTI_STRAT"
-remote_out="$(FAKE_SSH_EXEC_LOCAL=1 SKYEYE_TRADING_TEST_ROOT="$SYSTEM_ROOT" \
+prepare_timer_hook "$MULTI_STRAT"
+remote_out="$(FAKE_SHOW_SERVICE_HOOK="$TIMER_HOOK" FAKE_SSH_EXEC_LOCAL=1 SKYEYE_TRADING_TEST_ROOT="$SYSTEM_ROOT" \
   "$WRAPPER" add --server trading01 --strategy "$MULTI_STRAT" --executor popdex-rot3 --ssh-target ubuntu@t01)"
-wait_bg_timer
 [[ "$remote_out" == *"Account add committed"* ]] || fail "remote add failed: $remote_out"
 assert_contains "$MULTI_ENV" '^TQ_EXECUTOR_MAP=popdex-main=popdex,popdex-rot2=popdex,popdex-rot3=popdex$'
 assert_contains "$SSH_LOG" '^FLAGS=-T TARGET=ubuntu@t01 CMD=.*__SKYEYE_STAGE__='
