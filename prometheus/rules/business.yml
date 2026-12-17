@@ -126,3 +126,28 @@ groups:
           product: ppclub
         annotations:
           summary: "LinkCourt: invoice dispatch blocked before the invoicing cutoff"
+
+      # LinkCourt PickleGrid door snapshot sync (picklegrid-door-ac §7, S9 step 5),
+      # added 2026-12-12 before 預約入場 QR goes live for Ten One. Both gauges carry
+      # no venue label; API processes export a constant 0, the scheduler the real
+      # value, so max() picks the scheduler. Scheduler silence is covered by
+      # BackendDown and SchedulerNoHeartbeat (job sync_door_access).
+      - alert: DoorSyncVenuePaused
+        expr: max by (product, server_id) (ppc_door_sync_paused_venues{product="ppclub"}) > 0
+        for: 2m
+        labels:
+          severity: High
+          product: ppclub
+        annotations:
+          summary: "LinkCourt：{{ $value }} 個場館的門禁同步已暫停"
+          description: "門禁快照已停止推送至 PickleGrid，新的入場 QR 無法送達讀卡機，須由人員處理。請至平台後台「門禁與冷氣上線」查看各場館的同步狀態與暫停原因（金鑰或場館 ID 不符、版本衝突、網址設定錯誤等），排除原因後恢復同步。"
+
+      - alert: DoorSyncUndeliveredStale
+        expr: max by (product, server_id) (ppc_door_sync_oldest_undelivered_seconds{product="ppclub"}) > 900
+        for: 5m
+        labels:
+          severity: High
+          product: ppclub
+        annotations:
+          summary: "LinkCourt：門禁快照超過 15 分鐘未送達（最舊 {{ $value | humanizeDuration }}）"
+          description: "至少一個場館最舊的未送達門禁快照已超過 15 分鐘，新的入場 QR 可能尚未送達讀卡機。請至平台後台「門禁與冷氣上線」查看各場館的同步狀態，確認同步是否暫停、PickleGrid 是否可連線。"
