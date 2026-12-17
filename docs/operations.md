@@ -450,7 +450,7 @@ Both `cloudflared/config.yml` and `docker-compose.yml` are manual paths in `scri
 
 **Cloudflare prerequisites (manual, by Wan) — must finish BEFORE deploying `cloudflared`.** Do not deploy the new ingress until all four items below are active, so Alertmanager is never reachable without Access and WAF protection (step-by-step UI instructions are in [`cloudflared/README.md`](../cloudflared/README.md#alertmanager-唯讀入口am-readwanbraincom)):
 
-1. **Service Token `skyeye-intake-read`:** create in Zero Trust → **Access controls → Service credentials → Service Tokens**, and write directly on M1 to a mode `0600` file outside Git (for example `~/.config/skyeye/am-read-token.env` inside a mode `0700` directory). Keep this token **only** on M1 (do not copy it to 1Password or any other store; external reminders record only the token name and expiry date). Never send token values, client IDs or account IDs through agent chat, Git or command-line arguments.
+1. **Service Token `skyeye-intake-read`:** create in Zero Trust → **Access controls → Service credentials → Service Tokens**, and write `SKYEYE_CF_CLIENT_ID` and `SKYEYE_CF_CLIENT_SECRET` directly on M1 into `~/.config/intake/.env` (mode `0600` inside mode `0700` `~/.config/intake/`, outside Git; the file holds other Intake settings, so update only those two lines using the atomic stdin snippet in [`cloudflared/README.md`](../cloudflared/README.md#1-建立-service-token-並存到-m1mode-0600)). Keep this token **only** on M1 (do not copy it to 1Password or any other store; external reminders record only the token name and expiry date). Never send token values, client IDs or account IDs through agent chat, Git or command-line arguments.
 2. **Access Application (`SkyEye Alertmanager read`):** in Zero Trust → **Access controls → Applications**, create a Self-hosted application for `am-read.wanbrain.com` (no path), with a **Service Auth policy only** matching `skyeye-intake-read`. Do not add browser `Allow`/Google/OTP policies (unauthenticated requests must return `403`, not `302`) and do not mix push tokens with `skyeye-intake-read`.
 3. **WAF Custom Rule (`wanbrain.com` zone → Security → Security rules, Action `Block`):** allow only `GET /api/v2/alerts`.
    - Preferred standalone rule `skyeye-am-read-only` (when the Free plan 5-rule quota has a free slot):
@@ -493,19 +493,20 @@ Both `cloudflared/config.yml` and `docker-compose.yml` are manual paths in `scri
 
 #### Post-deploy verification (`am-read.wanbrain.com`)
 
-Run all five checks from M1 using the mode `0600` credential file (the helper passes headers to `curl` on stdin so secrets never enter `ps` argv):
+Run all five checks from M1 using `~/.config/intake/.env` (mode `0600`; the helper extracts only `SKYEYE_CF_CLIENT_ID` and `SKYEYE_CF_CLIENT_SECRET` without sourcing the whole file, and passes headers to `curl` on stdin so secrets never enter `ps` argv):
 
 ```bash
-TOKEN_FILE=~/.config/skyeye/am-read-token.env
+TOKEN_FILE=~/.config/intake/.env
 am_curl() {
   [ -r "$TOKEN_FILE" ] || { echo "missing token file: $TOKEN_FILE" >&2; return 1; }
   (
     set -eu
-    . "$TOKEN_FILE"
-    : "${CF_ACCESS_CLIENT_ID:?}" "${CF_ACCESS_CLIENT_SECRET:?}"
+    unset SKYEYE_CF_CLIENT_ID SKYEYE_CF_CLIENT_SECRET
+    eval "$(grep -E '^SKYEYE_CF_CLIENT_(ID|SECRET)=' "$TOKEN_FILE")"
+    : "${SKYEYE_CF_CLIENT_ID:?}" "${SKYEYE_CF_CLIENT_SECRET:?}"
     printf 'header = "CF-Access-Client-Id: %s"\nheader = "CF-Access-Client-Secret: %s"\n' \
-      "$CF_ACCESS_CLIENT_ID" "$CF_ACCESS_CLIENT_SECRET"
-  ) | curl --config - "$@"
+      "$SKYEYE_CF_CLIENT_ID" "$SKYEYE_CF_CLIENT_SECRET" | curl --config - "$@"
+  )
 }
 
 # 1. With token: GET /api/v2/alerts -> 200 and a valid JSON array
@@ -536,6 +537,8 @@ cd /home/ubuntu/SkyEye
 scripts/central-deploy --dry-run --manual-applied "$TARGET"
 scripts/central-deploy --manual-applied "$TARGET"
 ```
+
+To have M1 Intake start polling alerts, add `SKYEYE_ALERTS_URL=https://am-read.wanbrain.com/api/v2/alerts` (not a secret) to `~/.config/intake/.env` on M1; that step is owned by `ai-workflow`'s Intake.
 
 **Rollback and emergency shutdown (`am-read.wanbrain.com`):**
 
@@ -794,21 +797,21 @@ Before revocation, account for **every host assigned the old credential**. For e
 
 Dedicated read-only Service Token for M1 Intake polling `https://am-read.wanbrain.com/api/v2/alerts`. Authorized **only** on `SkyEye Alertmanager read` (never shared with push hosts).
 
-- **Storage:** kept **only** in a mode `0600` file inside a mode `0700` directory outside any Git checkout on M1 (for example `~/.config/skyeye/am-read-token.env`). Do not store copies in 1Password or any other secret store; external reminders record **only** the token name and expiry date. Written directly on M1 by Wan; never passed through agent chat, Git, logs or command-line arguments.
+- **Storage:** kept **only** as `SKYEYE_CF_CLIENT_ID` and `SKYEYE_CF_CLIENT_SECRET` in `~/.config/intake/.env` (mode `0600` inside mode `0700` `~/.config/intake/`, outside any Git checkout on M1; the file also holds other Intake settings, so updates must replace only those two lines). Do not store copies in 1Password or any other secret store; external reminders record **only** the token name and expiry date. Written directly on M1 by Wan; never passed through agent chat, Git, logs or command-line arguments. (Intake begins polling alerts only when `SKYEYE_ALERTS_URL=https://am-read.wanbrain.com/api/v2/alerts` is set in M1 `~/.config/intake/.env`; that variable is not a secret and is owned by `ai-workflow`'s Intake.)
 - **Cadence and rotation approach:** rotate every 180 days or 2 weeks before expiry, or immediately on suspected leak. Cloudflare's **Refresh** extends expiry only without changing the secret, and Cloudflare also supports **Rotate secret** (keeping the same Client ID). **This project uses the dual-token overlap rotation workflow below** so cutover is zero-downtime and reversible.
 
 **Zero-downtime rotation (normal rotation, project dual-token convention):**
 
 1. In Cloudflare Zero Trust → **Access controls → Service credentials → Service Tokens**, create a new Service Token (for example `skyeye-intake-read-YYYYMM`). Keep the Client ID and Client Secret only in the interactive session for step 3 (do not copy to 1Password); record only the token name and expiry date in your external reminder.
 2. In Zero Trust → **Access controls → Applications → `SkyEye Alertmanager read` → Policies → `allow-skyeye-intake-read`**, add the new Service Token alongside the old one (keep the old token authorized until M1 cutover is verified).
-3. On M1, before atomically replacing `~/.config/skyeye/am-read-token.env`, preserve the existing still-valid mode `0600` file temporarily in the same mode `0700` directory via a hard link (`ln -f ~/.config/skyeye/am-read-token.env ~/.config/skyeye/am-read-token.env.prev`, verify `-rw-------`). Then atomically replace `~/.config/skyeye/am-read-token.env` under `umask 077` using the stdin read snippet in [`cloudflared/README.md`](../cloudflared/README.md#1-建立-service-token-並存到-m1mode-0600) (`mv -f` swaps the new inode in while `.prev` keeps pointing to the old mode `0600` inode), verify permissions stay `-rw-------`, and restart or reload the M1 Intake poller if it caches credentials in memory.
+3. On M1, before atomically updating `~/.config/intake/.env`, preserve the existing still-valid mode `0600` file temporarily in the same mode `0700` directory via a hard link (`ln -f ~/.config/intake/.env ~/.config/intake/.env.prev`, verify `-rw-------`). Then atomically replace only `SKYEYE_CF_CLIENT_ID` and `SKYEYE_CF_CLIENT_SECRET` in `~/.config/intake/.env` (preserving all other lines) under `umask 077` using the stdin read snippet in [`cloudflared/README.md`](../cloudflared/README.md#1-建立-service-token-並存到-m1mode-0600) (`mv -f` swaps the new inode in while `.prev` keeps pointing to the old mode `0600` inode), verify permissions stay `-rw-------`, and restart or reload the M1 Intake poller if it caches credentials in memory.
 4. Verify cutover on **both** manual and live traffic: run check 1 in [Post-deploy verification](#post-deploy-verification-am-readwanbraincom) (`GET https://am-read.wanbrain.com/api/v2/alerts` → `200`, JSON array) AND confirm that the live M1 Intake poller has completed polls authenticated with the new token (check M1 Intake logs and Zero Trust → **Logs → Access**).
-   - **If cutover fails (normal rotation rollback, before revoking the old token):** restore the still-valid old credential atomically on M1 with `mv -f ~/.config/skyeye/am-read-token.env.prev ~/.config/skyeye/am-read-token.env`, reload/restart M1 Intake if needed, confirm M1 Intake resumes polling (`200`), and remove/revoke the failed new token from `allow-skyeye-intake-read` and Service Tokens.
-5. Only after step 4 confirms live M1 Intake polling uses the new token: remove the old Service Token from `allow-skyeye-intake-read`, then **Disable** or **Revoke/Delete** it under Zero Trust → **Access controls → Service credentials → Service Tokens**. Confirm M1 Intake keeps polling (`200`) with `~/.config/skyeye/am-read-token.env`, then verify the revoked old token returns `403` using the temporary hard link and remove `.prev` only when the check confirms `403`:
+   - **If cutover fails (normal rotation rollback, before revoking the old token):** restore the still-valid previous `~/.config/intake/.env` atomically on M1 with `mv -f ~/.config/intake/.env.prev ~/.config/intake/.env`, reload/restart M1 Intake if needed, confirm M1 Intake resumes polling (`200`), and remove/revoke the failed new token from `allow-skyeye-intake-read` and Service Tokens.
+5. Only after step 4 confirms live M1 Intake polling uses the new token: remove the old Service Token from `allow-skyeye-intake-read`, then **Disable** or **Revoke/Delete** it under Zero Trust → **Access controls → Service credentials → Service Tokens**. Confirm M1 Intake keeps polling (`200`) with `~/.config/intake/.env`, then verify the revoked old token returns `403` using the temporary hard link and remove `.prev` only when the check confirms `403`:
    ```bash
    (
      set -o pipefail
-     TOKEN_FILE=~/.config/skyeye/am-read-token.env.prev
+     TOKEN_FILE=~/.config/intake/.env.prev
      if code=$(am_curl -sS -o /dev/null -w '%{http_code}' \
        https://am-read.wanbrain.com/api/v2/alerts); then
        if [ "$code" = "403" ]; then
@@ -833,15 +836,34 @@ Dedicated read-only Service Token for M1 Intake polling `https://am-read.wanbrai
 **Immediate revocation / emergency shutdown (suspected leak or WAF incident):**
 
 1. **Keep the `SkyEye Alertmanager read` Access application enabled** (never disable or delete Access while DNS or ingress is live). In Cloudflare Zero Trust → **Access controls → Service credentials → Service Tokens**, immediately **Disable** or **Revoke/Delete** `skyeye-intake-read` (and any other authorized Intake token) and remove it from `allow-skyeye-intake-read`. If immediate full-host blocking is needed, block all traffic matching `http.host eq "am-read.wanbrain.com"` in WAF (standalone Block rule, or if the Free-plan quota is full, replace the `am-read.wanbrain.com` clause in the merged rule with `http.host eq "am-read.wanbrain.com"`).
-2. Confirm **both** old-token (against the existing `~/.config/skyeye/am-read-token.env` before deleting it) and unauthenticated requests to `GET https://am-read.wanbrain.com/api/v2/alerts` return `403`.
+2. Confirm **both** old-token (against the existing `~/.config/intake/.env` before clearing its `SKYEYE_CF_CLIENT_*` lines) and unauthenticated requests to `GET https://am-read.wanbrain.com/api/v2/alerts` return `403`.
 3. Inspect Cloudflare Zero Trust **Access Logs** and zone **Security → Events** for unexpected source IPs or blocked write attempts (WAF limits the endpoint to `GET /api/v2/alerts`, preventing silence creation or alert injection, though active alert payloads may have been read).
-4. Delete the compromised credential file on M1 (`rm -f ~/.config/skyeye/am-read-token.env ~/.config/skyeye/am-read-token.env.prev`). **Never preserve a `.prev` rollback copy of, or restore, a compromised credential.** Then either resume service via **Incident recovery** below, or retire the endpoint following the full rollback order in [Deploy a cloudflared ingress change](#deploy-a-cloudflared-ingress-change) (remove DNS and ingress and confirm unreachability before cleaning up Access and WAF).
+4. Atomically remove only `SKYEYE_CF_CLIENT_ID` and `SKYEYE_CF_CLIENT_SECRET` from `~/.config/intake/.env` on M1 (preserving mode `0600` and all other Intake settings — **do not delete `~/.config/intake/.env` itself**) and delete any `.env.prev` copy. **Never preserve a `.prev` rollback copy of, or restore, a compromised credential:**
+   ```bash
+   (
+     set -eu
+     umask 077
+     env_file=~/.config/intake/.env
+     if [ -f "$env_file" ]; then
+       tmp=$(mktemp ~/.config/intake/.env.XXXXXX)
+       trap 'rm -f "$tmp"' EXIT
+       rc=0
+       grep -Ev '^SKYEYE_CF_CLIENT_(ID|SECRET)=' "$env_file" > "$tmp" || rc=$?
+       [ "$rc" -le 1 ] || exit "$rc"
+       chmod 600 "$tmp"
+       mv -f "$tmp" "$env_file"
+       trap - EXIT
+     fi
+     rm -f ~/.config/intake/.env.prev
+   )
+   ```
+   Then either resume service via **Incident recovery** below, or retire the endpoint following the full rollback order in [Deploy a cloudflared ingress change](#deploy-a-cloudflared-ingress-change) (remove DNS and ingress and confirm unreachability before cleaning up Access and WAF).
 
 **Incident recovery (resuming after emergency shutdown or leak):**
 
-1. Confirm all old/compromised Intake tokens are revoked/deleted and removed from `allow-skyeye-intake-read`, and confirm no old credential file (`am-read-token.env` or `.prev`) remains on M1.
+1. Confirm all old/compromised Intake tokens are revoked/deleted and removed from `allow-skyeye-intake-read`, and confirm no old `SKYEYE_CF_CLIENT_*` entries remain in `~/.config/intake/.env` and no `~/.config/intake/.env.prev` remains on M1.
 2. In Zero Trust → **Access controls → Service credentials → Service Tokens**, create a replacement Service Token (record only its name and expiry date in your external reminder; do not copy to 1Password). In Zero Trust → **Access controls → Applications → `SkyEye Alertmanager read` → Policies → `allow-skyeye-intake-read`**, authorize **only** the new token.
-3. On M1, write the new token directly to the mode `0600` file (`~/.config/skyeye/am-read-token.env`) using the stdin snippet in [`cloudflared/README.md`](../cloudflared/README.md#1-建立-service-token-並存到-m1mode-0600) (do not create a `.prev` link), verify `-rw-------`, and restart or reload the M1 Intake poller if it caches credentials in memory.
+3. On M1, write the new `SKYEYE_CF_CLIENT_ID` and `SKYEYE_CF_CLIENT_SECRET` directly into `~/.config/intake/.env` (mode `0600`, preserving all other lines) using the stdin snippet in [`cloudflared/README.md`](../cloudflared/README.md#1-建立-service-token-並存到-m1mode-0600) (do not create a `.prev` link), verify `-rw-------`, and restart or reload the M1 Intake poller if it caches credentials in memory.
 4. **Restore read-only WAF enforcement before lifting any emergency full-host Block:**
    - **Standalone rules (Option A):** confirm the read-only rule `skyeye-am-read-only` (`(http.host eq "am-read.wanbrain.com" and not (http.request.method eq "GET" and http.request.uri.path eq "/api/v2/alerts"))`, Action `Block`) is **Enabled** (and corrected if a WAF issue caused the incident); **only then** disable or remove the temporary full-host `http.host eq "am-read.wanbrain.com"` Block rule.
    - **Merged rule (Option B, `skyeye-push-write-only`):** edit the rule in place to change the `am-read.wanbrain.com` clause back from `http.host eq "am-read.wanbrain.com"` to `(http.host eq "am-read.wanbrain.com" and not (http.request.method eq "GET" and http.request.uri.path eq "/api/v2/alerts"))`, **preserving both push clauses** and keeping the rule **Enabled** (Action `Block`).
