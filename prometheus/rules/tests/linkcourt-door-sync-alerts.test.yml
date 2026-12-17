@@ -1,0 +1,140 @@
+rule_files:
+  - ../business.yml
+
+evaluation_interval: 1m
+
+tests:
+  - name: paused venue fires after 2 minutes, API zeros ignored, resolves at zero
+    interval: 1m
+    input_series:
+      - series: 'ppc_door_sync_paused_venues{instance="localhost:8090",product="ppclub",server_id="PROD02",service="ppclub-backend"}'
+        values: '0+0x10'
+      - series: 'ppc_door_sync_paused_venues{instance="localhost:8091",product="ppclub",server_id="PROD02",service="linkcourt-scheduler"}'
+        values: '0 1+0x3 0+0x3'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: DoorSyncVenuePaused
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: DoorSyncVenuePaused
+        exp_alerts:
+          - exp_labels:
+              severity: High
+              product: ppclub
+              server_id: PROD02
+            exp_annotations:
+              summary: 'LinkCourt：1 個場館的門禁同步已暫停'
+              description: '門禁快照已停止推送至 PickleGrid，新的入場 QR 無法送達讀卡機，須由人員處理。請至平台後台「門禁與冷氣上線」查看各場館的同步狀態與暫停原因（金鑰或場館 ID 不符、版本衝突、網址設定錯誤等），排除原因後恢復同步。'
+      - eval_time: 5m
+        alertname: DoorSyncVenuePaused
+        exp_alerts: []
+
+  - name: undelivered snapshot over 15 minutes fires after 5 minutes, resolves at zero
+    interval: 1m
+    input_series:
+      - series: 'ppc_door_sync_oldest_undelivered_seconds{instance="localhost:8092",product="ppclub",server_id="PROD02",service="ppclub-backend"}'
+        values: '0+0x20'
+      - series: 'ppc_door_sync_oldest_undelivered_seconds{instance="localhost:8091",product="ppclub",server_id="PROD02",service="linkcourt-scheduler"}'
+        values: '840+60x10 0+0x3'
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: DoorSyncUndeliveredStale
+        exp_alerts: []
+      - eval_time: 7m
+        alertname: DoorSyncUndeliveredStale
+        exp_alerts:
+          - exp_labels:
+              severity: High
+              product: ppclub
+              server_id: PROD02
+            exp_annotations:
+              summary: 'LinkCourt：門禁快照超過 15 分鐘未送達（最舊 21m 0s）'
+              description: '至少一個場館最舊的未送達門禁快照已超過 15 分鐘，新的入場 QR 可能尚未送達讀卡機。請至平台後台「門禁與冷氣上線」查看各場館的同步狀態，確認同步是否暫停、PickleGrid 是否可連線。'
+      - eval_time: 11m
+        alertname: DoorSyncUndeliveredStale
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: DoorSyncUndeliveredStale
+        exp_alerts: []
+
+  - name: exactly 900 seconds does not fire
+    interval: 1m
+    input_series:
+      - series: 'ppc_door_sync_oldest_undelivered_seconds{product="ppclub",server_id="PROD02"}'
+        values: '900+0x10'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: DoorSyncUndeliveredStale
+        exp_alerts: []
+
+  - name: interruption resets the pending period for both alerts
+    interval: 1m
+    input_series:
+      - series: 'ppc_door_sync_paused_venues{product="ppclub",server_id="PROD02"}'
+        values: '1 1 0 1 1 1'
+      - series: 'ppc_door_sync_oldest_undelivered_seconds{product="ppclub",server_id="PROD02"}'
+        values: '960+0x4 0 960+0x5'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: DoorSyncVenuePaused
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: DoorSyncVenuePaused
+        exp_alerts: []
+      - eval_time: 4m
+        alertname: DoorSyncVenuePaused
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: DoorSyncVenuePaused
+        exp_alerts:
+          - exp_labels:
+              severity: High
+              product: ppclub
+              server_id: PROD02
+            exp_annotations:
+              summary: 'LinkCourt：1 個場館的門禁同步已暫停'
+              description: '門禁快照已停止推送至 PickleGrid，新的入場 QR 無法送達讀卡機，須由人員處理。請至平台後台「門禁與冷氣上線」查看各場館的同步狀態與暫停原因（金鑰或場館 ID 不符、版本衝突、網址設定錯誤等），排除原因後恢復同步。'
+      - eval_time: 4m
+        alertname: DoorSyncUndeliveredStale
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: DoorSyncUndeliveredStale
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: DoorSyncUndeliveredStale
+        exp_alerts: []
+      - eval_time: 11m
+        alertname: DoorSyncUndeliveredStale
+        exp_alerts:
+          - exp_labels:
+              severity: High
+              product: ppclub
+              server_id: PROD02
+            exp_annotations:
+              summary: 'LinkCourt：門禁快照超過 15 分鐘未送達（最舊 16m 0s）'
+              description: '至少一個場館最舊的未送達門禁快照已超過 15 分鐘，新的入場 QR 可能尚未送達讀卡機。請至平台後台「門禁與冷氣上線」查看各場館的同步狀態，確認同步是否暫停、PickleGrid 是否可連線。'
+
+  - name: non-ppclub products do not fire
+    interval: 1m
+    input_series:
+      - series: 'ppc_door_sync_paused_venues{product="enyoung",server_id="PROD02"}'
+        values: '2+0x10'
+      - series: 'ppc_door_sync_oldest_undelivered_seconds{product="enyoung",server_id="PROD02"}'
+        values: '1800+0x10'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: DoorSyncVenuePaused
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: DoorSyncUndeliveredStale
+        exp_alerts: []
+
+  - name: absent door sync metrics do not fire
+    interval: 1m
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: DoorSyncVenuePaused
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: DoorSyncUndeliveredStale
+        exp_alerts: []
