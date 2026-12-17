@@ -132,15 +132,17 @@ groups:
       # no venue label; API processes export a constant 0, the scheduler the real
       # value, so max() picks the scheduler. Scheduler silence is covered by
       # BackendDown and SchedulerNoHeartbeat (job sync_door_access).
+      # WAN-1893: DoorSyncVenuePaused is an informational Low notice (24h digest via
+      # telegram-low), not an error alert or a venue-validity check.
       - alert: DoorSyncVenuePaused
         expr: max by (product, server_id) (ppc_door_sync_paused_venues{product="ppclub"}) > 0
         for: 2m
         labels:
-          severity: High
+          severity: Low
           product: ppclub
         annotations:
-          summary: "LinkCourt：{{ $value }} 個場館的門禁同步已暫停"
-          description: "門禁快照已停止推送至 PickleGrid，新的入場 QR 無法送達讀卡機，須由人員處理。請至平台後台「門禁與冷氣上線」查看各場館的同步狀態與暫停原因（金鑰或場館 ID 不符、版本衝突、網址設定錯誤等），排除原因後恢復同步。"
+          summary: "LinkCourt：{{ $value }} 個場館的門禁同步已暫停（提示）"
+          description: "此為提示通知，非錯誤告警。目前有場館的門禁快照同步處於暫停狀態，暫停中的場館不會推送新的入場 QR 至 PickleGrid；此狀態不作為判斷場館對錯的依據。如有需要，可至平台後台「門禁與冷氣上線」查看各場館的同步狀態與暫停原因。"
 
       - alert: DoorSyncUndeliveredStale
         expr: max by (product, server_id) (ppc_door_sync_oldest_undelivered_seconds{product="ppclub"}) > 900
